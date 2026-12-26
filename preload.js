@@ -1,0 +1,23 @@
+const { contextBridge, ipcRenderer } = require('electron')
+contextBridge.exposeInMainWorld('api', {
+  status: () => ipcRenderer.invoke('pi:status'),
+  setup: (pw) => ipcRenderer.invoke('pi:setup', pw),
+  unlock: (pw) => ipcRenderer.invoke('pi:unlock', pw),
+  lock: () => ipcRenderer.invoke('pi:lock'),
+  touchIdEnable: (master) => ipcRenderer.invoke('pi:touchid-enable', { master }),
+  touchIdDisable: () => ipcRenderer.invoke('pi:touchid-disable'),
+  touchIdUnlock: () => ipcRenderer.invoke('pi:touchid-unlock'),
+  getData: () => ipcRenderer.invoke('pi:get-data'),
+  saveData: (d) => ipcRenderer.invoke('pi:save-data', d),
+  setPassword: (accountId, password) => ipcRenderer.invoke('pi:set-password', { accountId, password }),
+  revealPassword: (accountId, master) => ipcRenderer.invoke('pi:reveal-password', { accountId, master }),
+  copyPassword: (accountId) => ipcRenderer.invoke('pi:copy-password', { accountId }),
+  copyText: (t) => ipcRenderer.invoke('pi:copy-text', t),
+  changePassword: (oldPassword, newPassword) => ipcRenderer.invoke('pi:change-password', { oldPassword, newPassword }),
+  exportBackup: () => ipcRenderer.invoke('pi:export-backup'),
+  importBackup: (password) => ipcRenderer.invoke('pi:import-backup', { password }),
+  openDataDir: () => ipcRenderer.invoke('pi:open-data-dir'),
+  readLog: () => ipcRenderer.invoke('pi:read-log'),
+  checkUpdate: () => ipcRenderer.invoke('pi:check-update'),
+  clientError: (a) => ipcRenderer.invoke('pi:client-error', a),
+})

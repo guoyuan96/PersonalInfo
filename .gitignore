@@ -1,0 +1,14 @@
+node_modules/
+renderer-dist/
+release/
+dist/
+*.enc
+vault.enc
+logs/
+.DS_Store
+touchid.json
+*.log
+.env
+.env.*
+screenshot-overview.png
+*.bak

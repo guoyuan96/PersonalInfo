@@ -166,7 +166,7 @@ test('加密v2参数：scrypt N=65536随机盐IV，篡改密文解密失败，v1
   assert.ok(vault.ENCRYPTION_INFO.includes('AES-256-GCM'))
 })
 
-import { phoneMonthlyTotal, phoneSummary, normalizePhone } from '../src/logic.js'
+import { phoneMonthlyTotal, phoneSummary, normalizePhone, PHONE_STATUSES, docRefLabel } from '../src/logic.js'
 test('手机号字段：旧数据迁移默认中国+86、其余空，数据不丢', () => {
   const old = vault.seedData()
   for (const i of old.identities) if (i.type === 'phone')
@@ -182,6 +182,36 @@ test('手机号字段：旧数据迁移默认中国+86、其余空，数据不�
   assert.deepEqual(migrateData(JSON.parse(JSON.stringify(old))).identities.filter(x => x.type === 'phone')
     .map(x => x.country), ['中国', '中国'])
 })
+test('第1步 手机号：号码/运营商/归属地/套餐/月费/续费日/状态/实名证件指向证件页', async () => {
+  const { searchBasicInfo } = await import('../src/logic.js')
+  const d = vault.seedData()
+  const p = d.identities.find(i => i.type === 'phone')
+  assert.equal(normalizePhone(p).status, '在用') // 旧手机号缺状态默认在用
+  assert.deepEqual(PHONE_STATUSES, ['在用', '停机', '欠费', '销号'])
+  d.identities.push({ id: 'p9', type: 'phone', label: '13800138000', carrier: '移动', province: '广东', city: '深圳',
+    planName: '5G套餐', monthlyFee: 59, renewDate: '2027-02-01', status: '停机', docId: 'doc-seed-1', customFields: [] })
+  const p9 = d.identities.at(-1)
+  const lines = Object.fromEntries(identityDetailLines(d, p9))
+  assert.equal(lines['运营商'], '移动'); assert.equal(lines['归属地'], '广东 深圳')
+  assert.equal(lines['套餐'], '5G套餐'); assert.equal(lines['月费'], '59 元/月')
+  assert.equal(lines['续费日'], '2027-02-01'); assert.equal(lines['状态'], '停机')
+  assert.ok(lines['实名证件'].includes('身份证') && lines['实名证件'].includes('尾号 0000'))
+  assert.equal(docRefLabel(null), '未关联')
+  assert.equal(Object.fromEntries(identityDetailLines(d, p))['实名证件'], '未关联')
+  assert.equal(Object.fromEntries(identityDetailLines(d, { ...p9, docId: 'doc-gone' }))['实名证件'], '证件已删除')
+  assert.ok(searchBasicInfo(d, '13800138000').some(x => x.id === 'p9')) // 号码可搜
+  assert.ok(searchBasicInfo(d, '停机').some(x => x.id === 'p9')) // 状态可搜
+  assert.ok(searchBasicInfo(d, '惠平平').some(x => x.id === 'p9')) // 实名证件人可搜
+  assert.deepEqual(vault.validateData(d), [])
+  const old = JSON.parse(JSON.stringify(d)); const oldP = old.identities.find(i => i.id === 'p9')
+  delete oldP.status; delete oldP.docId
+  const op = normalizePhone(oldP); assert.equal(op.status, '在用'); assert.equal(op.docId, null) // 旧数据不丢、缺省补齐
+  const fs = await import('node:fs')
+  const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  for (const m of ['phone-form', 'openPhoneForm', 'savePhoneForm', '＋ 新增手机号', '保存手机号', '实名证件', '归属地', '续费日', 'PHONE_STATUSES', 'docRefLabel'])
+    assert.ok(app.includes(m), m)
+})
+
 test('手机号套餐：月费合计只算填了的，摘要含39元/400GB/300分钟', () => {
   const d = vault.seedData()
   assert.equal(phoneMonthlyTotal(d), 39)

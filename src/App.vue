@@ -6,7 +6,7 @@ import { IDENTITY_META, LOGIN_METHODS,
   stats, filterAccounts, compareVersion, normalizeCustomFields,
   BANK_DEFAULTS, normalizeBank, bankSummary, formatCardNumber, filterBanks,
   maskPassword, monthlyCipher,
-  CARRIERS, PHONE_DEFAULTS, normalizePhone,
+  CARRIERS, PHONE_DEFAULTS, PHONE_STATUSES, normalizePhone, docRefLabel,
   paymentSummary, filterPayments, paymentChain,
   DOCUMENT_DEFAULTS, filterDocuments, documentLabel, normalizeDocument,
   defaultPhotoCountForType, photoLabel, clampPhotoCount, loadModules, normalizeAppData,
@@ -319,34 +319,42 @@ function cancelForm() {
   if (formDirty.value) dialog.value = { kind: 'discard' }
   else go(form.value.id ? 'detail' : 'list')
 }
-// 手机号资料表单（国家/省/市/运营商/套餐）：新建内联与编辑共用，布局不变
-function openPhoneForm(identity, inline = false) {
+// 手机号表单（第1步，2027-01-01）：号码、运营商、归属地、套餐、月费、续费日、状态、实名证件（指向证件页）
+function openPhoneForm(identity = null) {
   const base = identity ? normalizePhone(identity) : { ...PHONE_DEFAULTS, label: '' }
-  dialog.value = { kind: 'phone-form', inline, error: '', form: { id: identity?.id || null,
-    label: base.label || '', country: base.country, dialCode: base.dialCode, province: base.province,
-    city: base.city, carrier: base.carrier, planName: base.planName,
-    monthlyFee: base.monthlyFee ?? '', dataGB: base.dataGB ?? '', voiceMinutes: base.voiceMinutes ?? '',
-    renewDate: base.renewDate || '', customFields: cfClone(identity) } }
+  dialog.value = { kind: 'phone-form', error: '', form: { id: identity?.id || null,
+    label: identity ? (identity.label || '') : '', carrier: base.carrier || '', province: base.province || '',
+    city: base.city || '', planName: base.planName || '', monthlyFee: base.monthlyFee ?? '',
+    renewDate: base.renewDate || '', status: base.status || PHONE_DEFAULTS.status, docId: base.docId || null } }
 }
 async function savePhoneForm() {
-  const f = dialog.value.form
-  const num = v => v === '' ? null : Number(v)
-  if (!f.label.trim()) return dialog.value.error = '手机号显示名不能为空'
-  for (const [k, name] of [['monthlyFee','月费'],['dataGB','流量'],['voiceMinutes','通话分钟']])
-    if (f[k] !== '' && !(Number.isFinite(Number(f[k])) && Number(f[k]) >= 0))
-      return dialog.value.error = name + '须为不小于0的数字'
-  if (f.renewDate && !/^\d{4}-\d{2}-\d{2}$/.test(f.renewDate))
-    return dialog.value.error = '套餐到期/续费日格式须为 YYYY-MM-DD'
-  const fields = { label: f.label.trim(), country: f.country.trim() || '中国', dialCode: f.dialCode.trim() || '+86',
-    province: f.province.trim(), city: f.city.trim(), carrier: f.carrier, planName: f.planName.trim(),
-    monthlyFee: num(f.monthlyFee), dataGB: num(f.dataGB), voiceMinutes: num(f.voiceMinutes), renewDate: f.renewDate,
-    customFields: cfClean(f.customFields) }
-  let next = cloneData(); let id = f.id
-  if (id) Object.assign(next.identities.find(i => i.id === id), fields)
-  else { id = uid('id'); next.identities.push({ id, type: 'phone', ...fields }) }
-  next = withLearnedFields(next, 'phone', fields.customFields.map(x => x.name))
-  if (!await save(next)) return dialog.value.error = errLine.value
+  const d = dialog.value, f = d.form
+  const label = String(f.label || '').trim()
+  if (!label) return d.error = '号码不能为空'
+  if (label.length > 40) return d.error = '号码过长（最多40字）'
+  if (f.carrier && !CARRIERS.includes(f.carrier)) return d.error = '运营商只能选：' + CARRIERS.join(' / ')
+  if (!PHONE_STATUSES.includes(f.status)) return d.error = '状态只能选：' + PHONE_STATUSES.join(' / ')
+  if (f.monthlyFee !== '' && f.monthlyFee != null && !(Number.isFinite(Number(f.monthlyFee)) && Number(f.monthlyFee) >= 0))
+    return d.error = '月费须为不小于 0 的数字'
+  if (f.renewDate && !/^\d{4}-\d{2}-\d{2}$/.test(f.renewDate)) return d.error = '续费日格式须为 YYYY-MM-DD'
+  if (f.docId && !(data.value.documents || []).some(x => x.id === f.docId)) return d.error = '实名证件不存在，请重新选择'
+  const next = cloneData()
+  if (next.identities.some(i => i.type === 'phone' && i.id !== f.id && String(i.label || '').trim() === label))
+    return d.error = '这个号码已经记过了'
+  const fields = { label, carrier: f.carrier || '', province: String(f.province || '').trim(),
+    city: String(f.city || '').trim(), planName: String(f.planName || '').trim(),
+    monthlyFee: f.monthlyFee === '' || f.monthlyFee == null ? null : Number(f.monthlyFee),
+    renewDate: f.renewDate || '', status: f.status, docId: f.docId || null }
+  if (f.id) {
+    const item = next.identities.find(i => i.id === f.id)
+    if (!item || item.type !== 'phone') return d.error = '这条手机号已不存在'
+    Object.assign(item, fields)
+  } else {
+    next.identities.push({ id: uid('id'), type: 'phone', ...PHONE_DEFAULTS, ...fields, customFields: [] })
+  }
+  if (!await save(next)) return d.error = errLine.value
   dialog.value = null
+  if (!f.id) { idDraft.value = { type: '', query: '' }; idApplied.value = { type: '', query: '' } } // 新增后清搜索看全表；编辑保留当前搜索
 }
 // 微信/邮箱等身份资料编辑（显示名+自定义字段）
 function openIdentityForm(identity) {
@@ -554,6 +562,8 @@ async function saveDocument() {
 async function deleteDocument(doc) {
   const next = cloneData()
   next.documents = next.documents.filter(d => d.id !== doc.id)
+  // 手机号的实名证件指向已删证件时清空引用，不留悬空 id
+  for (const i of next.identities) if (i.type === 'phone' && i.docId === doc.id) i.docId = null
   if (await save(next)) { dialog.value = null; if (docDetailId.value === doc.id) docDetailId.value = null; await loadDocThumbs() }
 }
 async function showBigPhoto(doc, index) {
@@ -639,21 +649,23 @@ async function checkUpdate() {
       <!-- 数据页极简：列表展示 + 搜索框 + 搜索按钮 + 一个新增基础信息按钮 -->
       <section v-if="page === 'overview' && data && st">
         <div class="list-toolbar identity-toolbar">
-          <input v-model="idDraft.query" class="search" placeholder="搜索字段名 / 值…" @keyup.enter="applyIdentitySearch">
+          <input v-model="idDraft.query" class="search" placeholder="搜索号码 / 字段名 / 值…" @keyup.enter="applyIdentitySearch">
           <button class="btn pri search-btn" @click="applyIdentitySearch">搜索</button>
+          <button class="btn add-btn" @click="openPhoneForm()">＋ 新增手机号</button>
           <button class="btn add-btn" @click="openBasicInfo()">＋ 新增基础信息</button>
         </div>
+        <p class="hint">手机号字段：号码、运营商、归属地、套餐、月费、续费日、状态、实名证件（选证件页里的身份证）；其他信息暂用「新增基础信息」。</p>
         <div class="table-wrap"><table class="data-table basic-table">
           <thead><tr><th>基础信息</th><th>字段</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="i in shownIdentities" :key="i.id" class="identity-card">
-              <td><b>{{ i.label }}</b></td>
+              <td><b>{{ i.label }}</b><span v-if="i.type === 'phone'" class="small phone-type-tag">手机号</span></td>
               <td><span v-for="[k, v] in identityDetailLines(data, i)" :key="k" class="basic-field"><span class="id-key">{{ k }}</span> {{ v }}</span>
                 <span v-if="!identityDetailLines(data, i).length" class="small">（无字段）</span></td>
-              <td class="basic-actions"><button class="btn sm" @click="openBasicInfo(i)">编辑</button>
+              <td class="basic-actions"><button class="btn sm" @click="i.type === 'phone' ? openPhoneForm(i) : openBasicInfo(i)">编辑</button>
                 <button class="btn sm danger" @click="dialog = { kind: 'delete-basic', item: i }">删除</button></td>
             </tr>
-            <tr v-if="!shownIdentities.length"><td colspan="3" class="empty-cell">还没有基础信息</td></tr>
+            <tr v-if="!shownIdentities.length"><td colspan="3" class="empty-cell">还没有手机号或基础信息</td></tr>
           </tbody></table></div>
       </section>
 
@@ -779,7 +791,7 @@ async function checkUpdate() {
 
     <!-- 隐藏弹框：删除/密码/改密/导入/右键/新身份/日志 -->
     <div v-if="dialog && data" class="overlay" @click.self="dialog = null">
-      <div class="dialog card">
+      <div class="dialog card" :class="{ 'phone-form-dialog': dialog.kind === 'phone-form' }">
         <template v-if="dialog.kind === 'clear-seed'">
           <p>清空示例数据？只删除带示例标记的假账号、身份、证件和支付工具，你自己录入的真实数据保留。此操作不可恢复。</p>
           <button class="btn" @click="dialog = null">取消</button>
@@ -789,6 +801,21 @@ async function checkUpdate() {
           <p>删除证件 {{ dialog.doc.docType }} · {{ dialog.doc.holderName }}？全部照片一并删除，此操作不可恢复</p>
           <button class="btn" @click="dialog = null">取消</button>
           <button class="btn danger" @click="deleteDocument(dialog.doc)">确认删除</button>
+        </template>
+        <template v-else-if="dialog.kind === 'phone-form'">
+          <p><b>{{ dialog.form.id ? '编辑手机号' : '新增手机号' }}</b></p>
+          <div class="phone-row"><span class="lb">号码*</span><input v-model="dialog.form.label" class="phone-label" placeholder="如 13800138000"></div>
+          <div class="phone-row"><span class="lb">运营商</span><select v-model="dialog.form.carrier" class="phone-carrier"><option value="">未选择</option><option v-for="c in CARRIERS" :key="c">{{ c }}</option></select></div>
+          <div class="phone-row"><span class="lb">归属地</span><div class="two"><input v-model="dialog.form.province" class="phone-province" placeholder="省，如 广东"><input v-model="dialog.form.city" class="phone-city" placeholder="市，如 深圳"></div></div>
+          <div class="phone-row"><span class="lb">套餐</span><input v-model="dialog.form.planName" class="phone-plan" placeholder="如 5G 套餐"></div>
+          <div class="phone-row"><span class="lb">月费</span><input v-model="dialog.form.monthlyFee" class="phone-fee" type="number" min="0" step="0.01" placeholder="如 79"><span class="small">元/月</span></div>
+          <div class="phone-row"><span class="lb">续费日</span><input v-model="dialog.form.renewDate" class="phone-renew" type="date"></div>
+          <div class="phone-row"><span class="lb">状态</span><select v-model="dialog.form.status" class="phone-status"><option v-for="s in PHONE_STATUSES" :key="s">{{ s }}</option></select></div>
+          <div class="phone-row"><span class="lb">实名证件</span><select v-model="dialog.form.docId" class="phone-doc"><option :value="null">未关联</option><option v-for="doc in allDocuments" :key="doc.id" :value="doc.id">{{ docRefLabel(doc) }}</option></select></div>
+          <p class="hint">实名证件来自证件页（主要选身份证）<span v-if="!allDocuments.length">；证件页还没有证件，可先去证件页新增</span>。</p>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" @click="savePhoneForm">保存手机号</button>
         </template>
         <template v-else-if="dialog.kind === 'basic-info'">
           <p><b>{{ dialog.id ? '编辑基础信息' : '新增基础信息' }}</b></p>
@@ -802,7 +829,7 @@ async function checkUpdate() {
           <button class="btn pri" @click="confirmBasicInfo">保存</button>
         </template>
         <template v-else-if="dialog.kind === 'delete-basic'">
-          <p>删除这条基础信息？此操作不可恢复</p>
+          <p>{{ dialog.item?.type === 'phone' ? '删除手机号' : '删除这条基础信息' }}？此操作不可恢复</p>
           <button class="btn" @click="dialog = null">取消</button>
           <button class="btn danger" @click="deleteBasicInfo(dialog.item)">确认删除</button>
         </template>
@@ -1010,5 +1037,12 @@ table.data-table tbody tr:hover { background:var(--bg); }
 .lock-card input { display: block; width: 100%; margin: 8px 0; text-align: left; }
 .lock-card .btn { margin-top: 8px; }
 .fingerprint-icon { font-size: 56px; line-height: 1.2; }
+/* 手机号表单（第1步）：窄弹框，一行一个字段；归属地省/市并排 */
+.phone-form-dialog { width: min(580px, 94vw); }
+.phone-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.phone-row .lb { width: 76px; flex: none; margin: 0; }
+.phone-row input, .phone-row select { display: inline-block; width: auto; flex: 1; min-width: 0; margin: 0; }
+.phone-row .two { display: flex; gap: 8px; flex: 1; min-width: 0; }
+.phone-type-tag { display: block; white-space: nowrap; }
 .lock-title { font-size: var(--fs-title); font-weight: 700; color: var(--text); margin: 6px 0; }
 </style>

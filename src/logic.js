@@ -259,14 +259,26 @@ export function wouldCycle(data, accountId, dependsOnId) {
   return dependencyChain(data, dependsOnId).some(a => a.id === accountId)
 }
 
-// ---- 手机号字段（2026-12-27）：国家/省/市/运营商/套餐，UI 布局不变只加字段 ----
+// ---- 手机号字段（第1步，2027-01-01）：号码、运营商、归属地（省/市）、套餐、月费、续费日、状态、实名证件 ----
+// 实名证件 docId 指向证件页里的证件（主要用身份证）；暂不存明文证件号副本，只存引用
 export const CARRIERS = ['移动', '联通', '电信', '广电', '其他']
+export const PHONE_STATUSES = ['在用', '停机', '欠费', '销号']
 export const PHONE_DEFAULTS = { country: '中国', dialCode: '+86', province: '', city: '',
-  carrier: '', planName: '', monthlyFee: null, dataGB: null, voiceMinutes: null, renewDate: '' }
+  carrier: '', planName: '', monthlyFee: null, dataGB: null, voiceMinutes: null, renewDate: '',
+  status: '在用', docId: null }
 const numOrNull = v => (v === '' || v == null || Number.isNaN(Number(v))) ? null : Number(v)
 export function normalizePhone(i) {
-  return { ...PHONE_DEFAULTS, ...i,
-    monthlyFee: numOrNull(i.monthlyFee), dataGB: numOrNull(i.dataGB), voiceMinutes: numOrNull(i.voiceMinutes) }
+  const p = { ...PHONE_DEFAULTS, ...(i || {}) }
+  return { ...p,
+    status: PHONE_STATUSES.includes(p.status) ? p.status : PHONE_DEFAULTS.status,
+    docId: p.docId || null,
+    monthlyFee: numOrNull(p.monthlyFee), dataGB: numOrNull(p.dataGB), voiceMinutes: numOrNull(p.voiceMinutes) }
+}
+// 实名证件显示：证件类型 · 姓名（尾号 1234）；未关联/已删除都明确写出来
+export function docRefLabel(doc) {
+  if (!doc) return '未关联'
+  const tail = doc.docNumber ? '（尾号 ' + String(doc.docNumber).slice(-4) + '）' : ''
+  return [doc.docType, doc.holderName].filter(Boolean).join(' · ') + tail
 }
 // 月费合计：只算填了月费的手机号，没填的不猜、不按 0 混算人数
 export function phoneMonthlyTotal(data) {
@@ -500,13 +512,17 @@ export function identityDetailLines(data, i) {
   const add = (k, v) => { if (v !== '' && v != null && String(v).trim() !== '') lines.push([k, String(v)]) }
   if (i.type === 'phone') {
     const p = normalizePhone(i)
-    add('国家/区号', [p.country, p.dialCode].filter(Boolean).join(' '))
-    add('省市', [p.province, p.city].filter(Boolean).join(' '))
-    add('运营商', p.carrier); add('套餐', p.planName)
+    if (p.country !== '中国' || p.dialCode !== '+86') add('国家/区号', [p.country, p.dialCode].filter(Boolean).join(' '))
+    add('运营商', p.carrier)
+    add('归属地', [p.province, p.city].filter(Boolean).join(' '))
+    add('套餐', p.planName)
     add('月费', p.monthlyFee != null ? p.monthlyFee + ' 元/月' : '')
     add('流量', p.dataGB != null ? p.dataGB + ' GB' : '')
     add('通话', p.voiceMinutes != null ? p.voiceMinutes + ' 分钟' : '')
-    add('到期/续费', p.renewDate)
+    add('续费日', p.renewDate)
+    add('状态', p.status)
+    const doc = p.docId ? (data?.documents || []).find(x => x.id === p.docId) : null
+    add('实名证件', p.docId ? (doc ? docRefLabel(doc) : '证件已删除') : docRefLabel(null))
   } else if (i.type === 'bank') {
     const b = normalizeBank(i)
     add('银行', b.bank); add('开户行支行', b.branch); add('卡种', b.cardType)

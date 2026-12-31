@@ -184,18 +184,14 @@ function migrateData(d) {
   for (const a of d.accounts || []) {
     if (a.dependsOnId === undefined) a.dependsOnId = null
     if (a.loginMethod === undefined) a.loginMethod = ''
-    if (a.family === undefined || a.family === '') a.family = guessFamily(a.name)
+    if (!a.family) a.family = guessFamily(a.name)
     if (a.region === undefined) a.region = ''
-    if (a.mainIdentityId === undefined) a.mainIdentityId = null
     a.customFields = normalizeCustomFields(a.customFields)
   }
   for (const b of d.bindings || []) {
     const kinds = Array.isArray(b.kinds) ? [...new Set(b.kinds.filter(k => RELATION_KINDS.includes(k)))] : []
     b.kinds = kinds.length ? kinds : defaultKinds(typeOf.get(b.identityId))
   }
-  // 旧数据/脏数据主身份指向未绑定身份时清空引用（不删账号），界面提示补齐
-  const pairSet = new Set((d.bindings || []).map(b => b.accountId + '|' + b.identityId))
-  for (const a of d.accounts || []) if (a.mainIdentityId && !pairSet.has(a.id + '|' + a.mainIdentityId)) a.mainIdentityId = null
   return d
 }
 function validateData(d) {
@@ -206,16 +202,11 @@ function validateData(d) {
   const accIds = new Set(), idIds = new Set()
   for (const a of d.accounts) {
     if (!a.id || !String(a.name || '').trim()) errs.push('账号缺 id/名称')
-    // 分类可自定义（PRD 3）：不再限定固定枚举，只要求非空且不过长
-    if (!(typeof a.category === 'string' && a.category.trim() && a.category.length <= 30)) errs.push('账号分类不正确：' + a.name)
+    if (!CATEGORIES.includes(a.category)) errs.push('账号分类不正确：' + a.name)
     if (a.family != null && !(typeof a.family === 'string' && a.family.trim() && a.family.length <= 30))
       errs.push('账号公司不正确：' + a.name)
     if (a.region != null && !(typeof a.region === 'string' && a.region.length <= 30))
       errs.push('账号地区不正确：' + a.name)
-    if (a.username != null && !(typeof a.username === 'string' && a.username.length <= 200)) errs.push('账号用户名过长：' + a.name)
-    if (a.loginMethod != null && !(typeof a.loginMethod === 'string' && a.loginMethod.length <= 30)) errs.push('账号登录方式不正确：' + a.name)
-    if (a.paymentMethod != null && !(typeof a.paymentMethod === 'string' && a.paymentMethod.length <= 50)) errs.push('账号支付方式不正确：' + a.name)
-    if (a.note != null && !(typeof a.note === 'string' && a.note.length <= 1000)) errs.push('账号备注过长：' + a.name)
     validateCustomFields(a, errs, a.name || '账号')
     accIds.add(a.id)
   }
@@ -296,16 +287,6 @@ function validateData(d) {
     if (!Array.isArray(b.kinds) || !b.kinds.length || b.kinds.some(k => !RELATION_KINDS.includes(k)))
       errs.push('绑定关联类型不正确（须为登录/找回/付款/通知，至少一种）')
   }
-  // 主身份（PRD 4.2）：mainIdentityId 必须是该账号已绑定的身份；未归属账号允许为空，由界面提示补齐
-  const boundPairs = new Set(d.bindings.map(b => b.accountId + '|' + b.identityId))
-  const boundIdentityIds = new Set(d.bindings.map(b => b.identityId))
-  for (const a of d.accounts) {
-    if (a.mainIdentityId == null || a.mainIdentityId === '') continue
-    if (typeof a.mainIdentityId !== 'string' || !boundIdentityIds.has(a.mainIdentityId) || !idIds.has(a.mainIdentityId))
-      errs.push('主身份不存在：' + a.name)
-    else if (!boundPairs.has(a.id + '|' + a.mainIdentityId))
-      errs.push('主身份必须是该账号已绑定的身份：' + a.name)
-  }
   return errs
 }
 function emptyData() {
@@ -330,17 +311,10 @@ function seedData() {
   const wise = id('payment', 'Wise', { payType: '支付平台', region: '欧洲', currency: 'EUR', tail: '', bankId: null, platform: 'Wise', note: '示例：多币种账户' })
   const usdt = id('payment', 'USDT 泰达币', { payType: '加密货币', region: '其他', currency: 'USDT', tail: '', bankId: null, platform: '示例交易所', note: '示例：只记平台和币种' })
   const octopus = id('payment', '八达通 Octopus', { payType: '交通卡', region: '中国香港', currency: 'HKD', tail: '', bankId: null, platform: '八达通', note: '示例：香港交通卡' })
-  // binds: [identityId, kinds]，kinds 可多选（69登录/70找回/71付款/72通知）；账号主身份默认取第一个绑定身份
+  // binds: [identityId, kinds]，kinds 可多选（69登录/70找回/71付款/72通知）
   const acc = (name, category, username, binds, note = '示例数据，可删除', extra = {}) => {
-    // 主身份优先取非银行卡/支付工具的第一个绑定身份（身份体系决定主身份，不把付款卡当主身份）
-    let mainId = binds?.[0]?.[0] || null
-    for (const [iid] of binds || []) {
-      const idn = d.identities.find(x => x.id === iid)
-      if (idn && !['bank', 'payment'].includes(idn.type)) { mainId = iid; break }
-    }
     const a = { id: 'acc-' + Math.random().toString(36).slice(2, 9), name, category, username, note,
-      dependsOnId: null, loginMethod: '', family: guessFamily(name), region: '', mainIdentityId: mainId,
-      customFields: [], createdAt: new Date().toISOString(), ...extra }
+      dependsOnId: null, loginMethod: '', family: guessFamily(name), region: '', customFields: [], createdAt: new Date().toISOString(), ...extra }
     d.accounts.push(a)
     for (const [identityId, kinds] of binds) d.bindings.push({ accountId: a.id, identityId, kinds })
     return a
@@ -399,7 +373,7 @@ function seedData() {
   d.documents.push({ id: 'doc-seed-1', docType: '身份证', holderName: '惠平平', holderPinyin: 'HuiPingping',
     docNumber: '000000000000000000', expiryDate: '2035-01-01', issuer: '示例发证机关', note: '示例证件，可删除',
     customFields: [{ name: '存放位置', value: '示例' }], photoCount: 2,
-    photos: [{ name: '示例证件正面.png', mime: 'image/png', size: 2744, data: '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' }, null] })
+    photos: [{ name: '示例证件正面.png', mime: 'image/png', size: 70, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }, { name: '示例证件反面.png', mime: 'image/png', size: 70, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }], })
   return d
 }
 module.exports = { encryptData, decryptData, writeVaultFile, readVaultFile, validateData, migrateData,

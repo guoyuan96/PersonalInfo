@@ -84,28 +84,6 @@ export function accountsOfIdentity(data, identityId) {
   const ids = new Set(data.bindings.filter(b => b.identityId === identityId).map(b => b.accountId))
   return data.accounts.filter(a => ids.has(a.id))
 }
-// ---- 主身份与绑定关系（PRD 4.2 / 5.1）----
-// 主身份由账号 mainIdentityId 指定，必须是该账号已绑定的身份之一；
-// 没有主身份的账号视为未归属，在账号列表顶部单独提示补齐。
-export function mainIdentityOf(data, account) {
-  if (!data || !account || !account.mainIdentityId) return null
-  const bound = (data.bindings || []).some(b => b.accountId === account.id && b.identityId === account.mainIdentityId)
-  if (!bound) return null
-  return (data.identities || []).find(i => i.id === account.mainIdentityId) || null
-}
-export function accountsMissingMain(data) {
-  return (data?.accounts || []).filter(a => !mainIdentityOf(data, a))
-}
-export function accountBindings(data, accountId) {
-  return (data?.bindings || []).filter(b => b.accountId === accountId)
-    .map(b => ({ ...b, identity: (data.identities || []).find(i => i.id === b.identityId) || null }))
-    .filter(b => b.identity)
-}
-export function identityAccounts(data, identityId) {
-  return (data?.bindings || []).filter(b => b.identityId === identityId)
-    .map(b => ({ ...b, account: (data.accounts || []).find(a => a.id === b.accountId) || null }))
-    .filter(b => b.account)
-}
 // 绑定完整度口径（原型⑧）：已绑手机或微信的账号占比；待补⑨：手机/微信/邮箱都没绑
 export function stats(data) {
   const total = data.accounts.length
@@ -121,7 +99,6 @@ export function stats(data) {
   const roots = rootAccounts(data)
   const byFamily = familyStats(data)
   return { total, byCategory, bound, unbound,
-    missingMain: accountsMissingMain(data).length,
     coverage: total ? Math.round(bound / total * 100) : 0, identityCounts,
     byFamily,
     phoneCount: data.identities.filter(i => i.type === 'phone').length,
@@ -171,15 +148,13 @@ export function maskUsername(u) {
   if (/^\d{11}$/.test(s)) return s.slice(0, 3) + '****' + s.slice(7)
   return s.length > 4 ? s.slice(0, 4) + '***' : s
 }
-export function filterAccounts(data, { query = '', category = '全部', mode = 'all', family = '全部', region = '全部', main = 'all' } = {}) {
+export function filterAccounts(data, { query = '', category = '全部', mode = 'all', family = '全部', region = '全部' } = {}) {
   const q = query.trim().toLowerCase()
   return data.accounts.filter(a => {
     if (category !== '全部' && a.category !== category) return false
     if (family !== '全部' && companyOf(a) !== companyOf(family)) return false
     if (region !== '全部' && (a.region || '') !== region) return false
     if (q && !(searchTextOf(a) + ' ' + bindingsOf(data, a.id).map(i => i.label || '').join(' ').toLowerCase()).includes(q)) return false
-    if (main === 'set' && !mainIdentityOf(data, a)) return false
-    if (main === 'missing' && mainIdentityOf(data, a)) return false
     if (mode !== 'all') {
       const types = new Set(bindingsOf(data, a.id).map(i => i.type))
       const isBound = types.has('phone') || types.has('wechat')
@@ -537,10 +512,6 @@ export function identityDetailLines(data, i) {
     add('银行', b.bank); add('开户行支行', b.branch); add('卡种', b.cardType)
     add('卡号', b.cardNumber ? formatCardNumber(b.cardNumber) : '')
     add('币种', b.currency); add('到期时间', b.expiryDate)
-  } else if (i.type === 'wechat') {
-    add('绑定手机号', i.boundPhone)
-  } else if (i.type === 'email') {
-    add('所属服务', i.service)
   } else if (i.type === 'payment') {
     add('类型', i.payType); add('国家/地区', i.region); add('币种', i.currency)
     add('尾号', i.tail ? '····' + i.tail : ''); add('平台', i.platform)

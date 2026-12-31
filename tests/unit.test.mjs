@@ -589,13 +589,12 @@ test('解锁持久：数据目录固定，热更新/打包不覆盖 vault 与 To
   assert.equal(pkg.build.appId, 'com.guoyuan.personal-info') // appId 固定，钥匙串/Touch ID 条目不失效
   assert.equal(pkg.version, '1.0.0')
 })
-test('完整界面：侧栏含数据/账号/绑定关系/银行卡/钱包支付/证件/设置，账号表单支持绑定与主身份', async () => {
+test('界面已下线绑定/关联/依赖：侧栏无绑定页，表单无绑定选择', async () => {
   const fs = await import('node:fs')
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  const navs = [...app.matchAll(/class="nav"[^>]*>([^<]+)<\/div>/g)].map(m => m[1].trim())
-  assert.deepEqual(navs, ['数据', '账号', '绑定关系', '银行卡', '钱包 / 支付', '证件', '设置 / 安全'])
-  for (const m of ['mainIdentityId', '主身份', '依赖账号', '绑定身份与主身份', '设为', '设为主身份', '添加绑定身份', '解除', 'openAccountForm', 'saveAccount', 'saveRelAdd', 'saveCard', 'savePayment'])
-    assert.ok(app.includes(m), m)
+  for (const gone of ['绑定关系</div>', '关联身份（可多选', '依赖账号', '已绑身份', "go('relations')", 'add-binding'])
+    assert.ok(!app.includes(gone), gone)
+  assert.ok(!app.includes('账号列表</div>') && !app.includes('银行卡</div>') && !app.includes('钱包 / 支付</div>')) // 极简三页
 })
 
 test('支付方式与自定义字段可搜索持久化字段', () => {
@@ -608,58 +607,42 @@ test('支付方式与自定义字段可搜索持久化字段', () => {
   assert.ok(filterAccounts(d, { query: '会员等级' }).some(a => a.id === 'jd')) // 自定义字段名可搜
 })
 
-test('数据页身份切换与账号列表：类型切换、搜索字段、主身份待补筛选', async () => {
-  const { mainIdentityOf, accountsMissingMain, accountBindings, identityAccounts } = await import('../src/logic.js')
+test('极简三页：只保留数据/证件/设置，数据页列表+搜索+一个新增按钮', async () => {
+  const { searchBasicInfo } = await import('../src/logic.js')
   const fs = await import('node:fs')
+  const d = vault.emptyData()
+  d.identities.push(
+    { id:'b1', type:'basic', label:'13800138000', customFields:[{name:'手机号',value:'13800138000'},{name:'运营商',value:'中国移动'}] },
+    { id:'p1', type:'phone', label:'13900139000', customFields:[] })
+  assert.equal(searchBasicInfo(d, '').length, 2) // 旧身份也在列表，不丢
+  assert.equal(searchBasicInfo(d, '运营商').length, 1) // 字段名可搜
+  assert.equal(searchBasicInfo(d, '中国移动').length, 1) // 字段值可搜
+  assert.equal(searchBasicInfo(d, '139').length, 1)
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  assert.ok(app.includes('switchIdentityType') && app.includes("idType = ref('phone')"))
-  assert.ok(app.includes('＋ 新增账号') && app.includes('account-table') && app.includes('account-toolbar'))
-  assert.ok(app.includes('＋ 新增身份') && app.includes('＋ 新增银行卡') && app.includes('＋ 新增支付工具'))
-  const d = vault.seedData()
-  const google = d.accounts.find(a => a.name === 'Google / Chrome')
-  const gmail = d.identities.find(i => i.type === 'email' && i.label.includes('gmail'))
-  assert.equal(mainIdentityOf(d, google).id, google.mainIdentityId)
-  assert.ok(google.mainIdentityId && google.mainIdentityId !== gmail.id) // 主身份是手机号，不是 notify 邮箱
-  assert.ok(accountBindings(d, google.id).length >= 2)
-  assert.ok(identityAccounts(d, google.mainIdentityId).some(r => r.account.id === google.id))
-  const bare = { ...d, accounts: [...d.accounts, { id: 'acc-bare', name: '未归属', category: '其他', family: '其他', customFields: [] }] }
-  assert.equal(accountsMissingMain(bare).length, 1)
-  assert.equal(accountsMissingMain(d).length, 0) // 种子账号均有主身份
-  assert.equal(filterAccounts(bare, { main: 'missing' }).length, 1)
-  assert.equal(filterAccounts(bare, { main: 'set' }).length, d.accounts.length)
-  // 主身份必须是已绑定身份：校验拒绝
-  const bad = JSON.parse(JSON.stringify(bare)); bad.accounts.find(a => a.id === 'acc-bare').mainIdentityId = d.identities[0].id
-  assert.ok(vault.validateData(bad).some(e => e.includes('主身份')))
-  const bad2 = JSON.parse(JSON.stringify(d)); bad2.accounts[0].mainIdentityId = d.identities.find(i => !bad2.bindings.some(b => b.accountId === bad2.accounts[0].id && b.identityId === i.id)).id
-  assert.ok(vault.validateData(bad2).some(e => e.includes('主身份')))
+  const navs = [...app.matchAll(/class="nav"[^>]*>([^<]+)<\/div>/g)].map(m => m[1].trim())
+  assert.deepEqual(navs, ['数据', '证件', '设置 / 安全']) // 只有三页
+  for (const gone of ['账号列表</div>', '银行卡</div>', '钱包 / 支付</div>', 'identity-type-select', '＋ 新增账号', '＋ 新增银行卡', '＋ 新增支付工具', '<b class="t">分类</b>'])
+    assert.ok(!app.includes(gone), gone)
+  assert.equal((app.match(/＋ 新增基础信息/g) || []).length, 1) // 数据页只一个新增按钮
+  assert.ok(app.includes('applyIdentitySearch') && app.includes('basic-table'))
 })
 
-test('完整增删改查：账号表单/绑定/银行卡/支付/证件标记与自定义分类校验', async () => {
+test('基础信息动态字段：自己填字段名和值，持久化后下次自动带出', async () => {
+  const { learnedBasicFields, cleanBasicFields, withLearnedFields, BASIC_INFO_TYPE } = await import('../src/logic.js')
+  assert.deepEqual(cleanBasicFields([{name:' 手机号 ',value:' 138 '},{name:'手机号',value:'139'},{name:'',value:'x'},{name:'微信',value:''}]),
+    [{name:'手机号',value:'139'}]) // 空字段丢弃、同名后值覆盖
+  let d = vault.emptyData()
+  d.identities.push({ id:'b1', type:BASIC_INFO_TYPE, label:'13800138000',
+    customFields:[{name:'手机号',value:'13800138000'},{name:'微信',value:'wx-id'}] })
+  assert.deepEqual(learnedBasicFields(d), ['手机号', '微信']) // 已有条目字段学到
+  d = withLearnedFields(d, BASIC_INFO_TYPE, ['手机号', '微信', '邮箱'])
+  assert.deepEqual(learnedBasicFields(d), ['手机号', '微信', '邮箱'])
+  assert.deepEqual(d.settings.fieldTemplates.wechat, ['手机号', '微信', '邮箱']) // 持久化
+  assert.deepEqual(vault.validateData(d), [])
   const fs = await import('node:fs')
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  for (const m of ['openAccountForm', 'saveAccount', 'deleteAccount', 'setMainIdentity', 'addDetailBinding', 'removeBinding',
-    'saveRelAdd', 'saveBindingEdit', 'openCardForm', 'saveCard', 'deleteCard', 'openPayForm', 'savePayment', 'deletePayment',
-    'openDocForm', 'saveDocument', 'deleteDocument', 'revealPassword', 'copyPassword', 'confirmSetPassword'])
+  for (const m of ['basic-info', 'openBasicInfo', 'confirmBasicInfo', 'basicAddField', 'deleteBasicInfo', '字段名，如 手机号'])
     assert.ok(app.includes(m), m)
-  for (const gone of ['极简三页', '＋ 新增基础信息', 'basic-info', 'BASIC_INFO_TYPE'])
-    assert.ok(!app.includes(gone), gone)
-  // 分类可自定义：vault 校验不再拒绝非内置分类
-  const d = vault.emptyData()
-  d.accounts.push({ id: 'acc-x', name: '我的证券', category: '证券', family: '自定义公司', region: '中国香港', username: 'u', mainIdentityId: null, customFields: [] })
-  assert.deepEqual(vault.validateData(d), [])
-  // 关系读写：删除身份清掉主身份引用与支付出钱卡
-  const r = JSON.parse(JSON.stringify(vault.seedData()))
-  const bank = r.identities.find(i => i.type === 'bank' && i.bank === '汇丰银行')
-  r.identities = r.identities.filter(i => i.id !== bank.id)
-  r.bindings = r.bindings.filter(b => b.identityId !== bank.id)
-  for (const i of r.identities) if (i.type === 'payment' && i.bankId === bank.id) i.bankId = null
-  for (const a of r.accounts) if (a.mainIdentityId === bank.id) a.mainIdentityId = null
-  assert.deepEqual(vault.validateData(r), [])
-  assert.ok(r.identities.filter(i => i.type === 'payment').every(p => p.bankId !== bank.id))
-  // 绑定类型至少一种，主身份必须仍绑定
-  const badKinds = JSON.parse(JSON.stringify(vault.seedData()))
-  badKinds.bindings[0].kinds = []
-  assert.ok(vault.validateData(badKinds).some(e => e.includes('关联类型')))
 })
 
 test('解锁页：锁定模糊遮罩、自动指纹、取消不计数、不匹配3次出主密码、可改用主密码', async () => {

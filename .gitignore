@@ -10,5 +10,8 @@ touchid.json
 *.log
 .env
 .env.*
-screenshot-overview.png
+screenshot-*.png
 *.bak
+
+.backup-*/
+*.bak-*

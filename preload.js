@@ -19,5 +19,9 @@ contextBridge.exposeInMainWorld('api', {
   openDataDir: () => ipcRenderer.invoke('pi:open-data-dir'),
   readLog: () => ipcRenderer.invoke('pi:read-log'),
   checkUpdate: () => ipcRenderer.invoke('pi:check-update'),
+  pickPhoto: () => ipcRenderer.invoke('pi:pick-photo'),
+  getPhoto: (docId, index) => ipcRenderer.invoke('pi:get-photo', { docId, index }),
+  choosePhotoDir: () => ipcRenderer.invoke('pi:choose-photo-dir'),
   clientError: (a) => ipcRenderer.invoke('pi:client-error', a),
+  onLocked: (cb) => ipcRenderer.on('pi:locked', () => cb()),
 })

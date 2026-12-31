@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert'
 import { createRequire } from 'node:module'
-import { stats, filterAccounts, maskUsername, accountsOfIdentity, bindingsOf, compareVersion, PASSWORD_MASK, maskPassword } from '../src/logic.js'
+import { stats, filterAccounts, accountsOfIdentity, bindingsOf, compareVersion, maskPassword, monthlyCipher, cipherPool, revealValid, grantReveal, REVEAL_VALID_MS, DEFAULT_LOCK_MINUTES, normalizeCustomFields, filterBanks, bankLabel, formatCardNumber, IDENTITY_FILTERS, filterIdentities, identityDetailLines, clearSeedData, emptyAppData } from '../src/logic.js'
 const vault = createRequire(import.meta.url)('../vault.cjs')
 
 test('加密往返：正确主密码可解，错误主密码抛错，密文不含明文', () => {
@@ -27,25 +27,43 @@ test('2对1：ChatGPT 同时绑手机号+微信；手机1对多', () => {
   const phone = d.identities.find(i => i.type === 'phone')
   assert.ok(accountsOfIdentity(d, phone.id).length >= 3)
 })
-test('银行卡拒绝完整卡号与非4位后四位', () => {
+test('银行卡完整卡号可存（整库加密），字段齐全，格式错误拒绝，CVV无字段', () => {
   const d = vault.seedData()
-  d.identities.push({ id: 'bad1', type: 'bank', label: 'x', bank: 'x', cardType: '信用卡', last4: '12345' })
-  assert.ok(vault.validateData(d).some(e => e.includes('后四位')))
-  const d2 = vault.seedData()
-  d2.identities.push({ id: 'bad2', type: 'bank', label: '4111111111111111', bank: 'x', cardType: '信用卡', last4: '1111' })
-  assert.ok(vault.validateData(d2).some(e => e.includes('完整卡号')))
+  const hsbc = d.identities.find(i => i.type === 'bank' && i.bank === '汇丰银行')
+  assert.equal(hsbc.cardNumber, '4111111111111111')
+  for (const k of ['branch','interbankNo','address','phone','expiryDate','currency','cardType'])
+    assert.ok(k in hsbc, k)
+  assert.ok(!('cvv' in hsbc) && !('cv2' in hsbc))
+  assert.equal(bankLabel(hsbc), '汇丰银行 · 示例支行') // 列表主显银行+支行，不含卡号
+  assert.ok(!bankLabel(hsbc).includes('4111'))
+  assert.equal(formatCardNumber(hsbc.cardNumber), '4111 1111 1111 1111')
+  assert.deepEqual(vault.validateData(d), [])
+  const enc = vault.encryptData(d, 'master-123')
+  assert.ok(!enc.includes('4111111111111111')) // 落盘密文不含卡号
+  const bad = JSON.parse(JSON.stringify(d))
+  bad.identities.find(i => i.id === hsbc.id).cardNumber = '123'
+  assert.ok(vault.validateData(bad).some(e => e.includes('卡号格式')))
+  assert.ok(!vault.validateData(bad).join().includes('4111')) // 错误消息不拼卡号，日志不写卡号
+  const bad2 = JSON.parse(JSON.stringify(d))
+  bad2.identities.find(i => i.id === hsbc.id).expiryDate = '2030/12'
+  assert.ok(vault.validateData(bad2).some(e => e.includes('到期时间')))
+  // 搜索银行卡：银行/支行/卡号/自定义字段都能查
+  assert.equal(filterBanks(d, '示例支行').length, 2)
+  assert.equal(filterBanks(d, '411111').length, 1)
+  assert.equal(filterBanks(d, '账单日').length, 1)
 })
 test('绑定引用不存在的账号被拒绝', () => {
   const d = vault.seedData()
   d.bindings.push({ accountId: 'nope', identityId: d.identities[0].id })
   assert.ok(vault.validateData(d).length > 0)
 })
-test('搜索/分类/待补筛选与脱敏', () => {
+test('搜索/分类/待补筛选，用户名完整不脱敏', () => {
   const d = vault.seedData()
   assert.equal(filterAccounts(d, { query: 'chatgpt' }).length, 1)
   assert.ok(filterAccounts(d, { category: 'AI' }).every(a => a.category === 'AI'))
-  assert.equal(maskUsername('user123@gmail.com'), 'us***@gmail.com')
-  assert.equal(maskUsername('13800000000'), '138****0000')
+  const g = d.accounts.find(a => a.name === 'Google / Chrome')
+  assert.equal(g.username, 'user***@gmail.com') // 种子本身是示例值，界面原样完整显示不二次脱敏
+  assert.equal(filterAccounts(d, { query: g.username }).length >= 1, true)
 })
 test('版本比较', () => {
   assert.ok(compareVersion('v1.1.0', '1.0.0') > 0)
@@ -99,11 +117,31 @@ test('73 根账号：依赖链、根账号统计、循环依赖拒绝', () => {
   assert.ok(vault.validateData(bad2).some(e => e.includes('关联类型')))
 })
 
-test('密码密文固定10位圆点，不泄露真实长度；无密码显示未设置', () => {
-  assert.equal(PASSWORD_MASK.length, 10)
-  assert.equal(maskPassword(true), '••••••••••')
-  assert.equal(maskPassword(false), '未设置')
-  assert.equal(maskPassword(undefined), '未设置')
+test('密码密文每月更新6位：同月稳定、跨月变化、取自个人信息池；无密码未设置', () => {
+  const d = vault.seedData()
+  const jan = monthlyCipher(d, 'acc-1', new Date(2027, 0, 15))
+  assert.equal(jan.length, 6); assert.match(jan, /^[A-Za-z0-9]{6}$/)
+  assert.equal(monthlyCipher(d, 'acc-1', new Date(2027, 0, 28)), jan) // 同月稳定
+  assert.notEqual(monthlyCipher(d, 'acc-1', new Date(2027, 1, 1)), jan) // 跨月更新
+  const pool = cipherPool(d)
+  for (const ch of jan) assert.ok(pool.includes(ch)) // 每位都从个人信息池随机读
+  assert.ok(pool.includes('HuiPingping'))
+  const bare = { documents: [] } // 无证件时名字拼音+随机兜底
+  assert.equal(monthlyCipher(bare, 'x', new Date(2027, 0, 1)).length, 6)
+  assert.equal(maskPassword(true, jan), jan)
+  assert.equal(maskPassword(false, jan), '未设置')
+})
+test('查看明文免验1小时与默认4小时自动锁定', () => {
+  const now = 1_700_000_000_000, until = grantReveal(now)
+  assert.equal(until - now, REVEAL_VALID_MS); assert.equal(REVEAL_VALID_MS, 3600000)
+  assert.equal(revealValid(until, now + 59 * 60000), true)
+  assert.equal(revealValid(until, now + 61 * 60000), false) // 过期重新验证
+  assert.equal(DEFAULT_LOCK_MINUTES, 240)
+  const d = vault.seedData(); assert.equal(d.settings.lockMinutes, 240)
+  const old = vault.seedData(); old.settings.lockMinutes = 5
+  assert.equal(vault.migrateData(old).settings.lockMinutes, 240) // 旧默认迁4小时
+  const chosen = vault.seedData(); chosen.settings.lockMinutes = 60
+  assert.equal(vault.migrateData(chosen).settings.lockMinutes, 60) // 用户自选保留
 })
 test('加密v2参数：scrypt N=65536随机盐IV，篡改密文解密失败，v1旧库兼容', () => {
   const crypto = createRequire(import.meta.url)('crypto')
@@ -163,44 +201,59 @@ test('手机号套餐：月费合计只算填了的，摘要含39元/400GB/300�
   assert.ok(vault.validateData(bad2).some(e => e.includes('运营商')))
 })
 
-import { FAMILIES, REGIONS, guessFamily, familyStats } from '../src/logic.js'
-test('产品系列：种子归类、系列统计对账、按系列/地区筛选', () => {
+import { COMPANIES, COMPANY_PRODUCTS, REGIONS, guessCompany, companyOf, familyStats } from '../src/logic.js'
+test('公司分类：种子按公司归类、公司统计对账、按公司/地区筛选', () => {
   const d = vault.seedData()
   const fam = n => d.accounts.find(a => a.name === n).family
-  assert.equal(fam('YouTube'), '谷歌系列'); assert.equal(fam('Gemini'), '谷歌系列')
-  assert.equal(fam('Instagram'), 'Meta系列'); assert.equal(fam('WhatsApp'), 'Meta系列')
-  assert.equal(fam('抖音'), '字节系列'); assert.equal(fam('TikTok'), '字节系列'); assert.equal(fam('飞书'), '字节系列')
-  assert.equal(fam('ChatGPT'), 'AI系列'); assert.equal(fam('微软 Microsoft'), '微软系列')
-  assert.equal(guessFamily('Google Photos'), '谷歌系列'); assert.equal(guessFamily('未知产品'), '其他')
+  assert.equal(fam('YouTube'), 'Google'); assert.equal(fam('Gemini'), 'Google')
+  assert.equal(fam('Facebook'), 'Meta'); assert.equal(fam('Instagram'), 'Meta'); assert.equal(fam('WhatsApp'), 'Meta')
+  assert.equal(fam('TikTok'), '字节')
+  assert.equal(fam('Threads'), 'Meta'); assert.equal(fam('抖音'), '字节'); assert.equal(fam('飞书'), '字节')
+  assert.equal(fam('App Store（美国）'), '苹果')
+  assert.equal(fam('X'), '马斯克'); assert.equal(fam('特斯拉 Tesla'), '马斯克'); assert.equal(fam('星链 Starlink'), '马斯克')
+  assert.equal(fam('ChatGPT'), 'AI公司'); assert.equal(fam('微软 Microsoft'), '微软')
+  assert.equal(guessCompany('Google Photos'), 'Google'); assert.equal(guessCompany('未知产品'), '其他')
+  assert.equal(guessCompany('Threads'), 'Meta'); assert.equal(guessCompany('飞书'), '字节')
+  assert.equal(guessCompany('X'), '马斯克'); assert.equal(guessCompany('特斯拉'), '马斯克'); assert.equal(guessCompany('星链'), '马斯克')
+  assert.deepEqual(COMPANIES, []) // 公司标签不写死，从数据/设置派生
+  assert.deepEqual(COMPANY_PRODUCTS.Google, ['YouTube', 'Gmail', 'Photos', 'Chrome', 'Gemini'])
+  assert.deepEqual(COMPANY_PRODUCTS.Meta, ['Facebook', 'Instagram', 'WhatsApp', 'Threads'])
+  assert.deepEqual(COMPANY_PRODUCTS['字节'], ['TikTok', '抖音', '飞书'])
+  assert.deepEqual(COMPANY_PRODUCTS['马斯克'], ['X', '特斯拉', '星链'])
+  assert.equal(companyOf('谷歌系列'), 'Google'); assert.equal(companyOf({ family: 'Meta系列' }), 'Meta')
   const fs = familyStats(d)
   assert.equal(fs.reduce((n, f) => n + f.count, 0), d.accounts.length)
   assert.equal(stats(d).byFamily.reduce((n, f) => n + f.count, 0), stats(d).total)
   assert.ok(fs.every(f => f.pct >= 0 && f.pct <= 100))
-  assert.ok(filterAccounts(d, { family: '谷歌系列' }).every(a => a.family === '谷歌系列'))
-  assert.ok(filterAccounts(d, { family: '谷歌系列' }).length >= 5)
+  assert.ok(filterAccounts(d, { family: 'Google' }).every(a => companyOf(a) === 'Google'))
+  assert.ok(filterAccounts(d, { family: '谷歌系列' }).every(a => companyOf(a) === 'Google')) // 旧值筛选兼容
+  assert.ok(filterAccounts(d, { family: 'Google' }).length >= 5)
   assert.ok(filterAccounts(d, { region: '美国' }).every(a => a.region === '美国'))
-  assert.ok(filterAccounts(d, { family: '苹果系列', region: '中国香港' }).length === 0)
+  assert.ok(filterAccounts(d, { family: '苹果', region: '中国香港' }).length === 0)
   assert.deepEqual(vault.validateData(d), [])
 })
-test('账号地区：苹果分地区、旧数据迁移补系列/地区不丢数据', () => {
+test('账号地区：苹果分地区、旧数据迁移补公司/地区不丢数据、旧公司值不删改', () => {
   const d = vault.seedData()
-  const apple = d.accounts.filter(a => a.family === '苹果系列')
+  const apple = d.accounts.filter(a => a.family === '苹果')
   assert.ok(apple.some(a => a.region === '美国') && apple.some(a => a.region === '中国大陆'))
-  assert.ok(REGIONS.includes('中国香港') && REGIONS.includes('中国澳门'))
+  assert.deepEqual(REGIONS, []) // 地区标签不写死，从数据/设置派生
   const old = JSON.parse(JSON.stringify(d))
   for (const a of old.accounts) { delete a.family; delete a.region }
   const n = old.accounts.length
   const m = vault.migrateData(old)
   assert.equal(m.accounts.length, n)
-  assert.equal(m.accounts.find(a => a.name === 'YouTube').family, '谷歌系列')
-  assert.equal(m.accounts.find(a => a.name === '抖音').family, '字节系列')
+  assert.equal(m.accounts.find(a => a.name === 'YouTube').family, 'Google')
+  assert.equal(m.accounts.find(a => a.name === 'TikTok').family, '字节')
   assert.ok(m.accounts.every(a => a.family && a.region === ''))
   assert.deepEqual(vault.validateData(m), [])
   assert.deepEqual(migrateData(JSON.parse(JSON.stringify(old))).accounts.map(a => a.family),
     m.accounts.map(a => a.family))
   const custom = JSON.parse(JSON.stringify(d))
-  custom.accounts[0].family = '自定义系列'; custom.accounts[0].region = '中国香港'
-  assert.deepEqual(vault.validateData(custom), []) // 系列可自定义扩展
+  custom.accounts[0].family = '自定义公司'; custom.accounts[0].region = '中国香港'
+  assert.deepEqual(vault.validateData(custom), []) // 公司可自定义扩展
+  const legacy = JSON.parse(JSON.stringify(d)); legacy.accounts[0].family = '谷歌系列'
+  assert.equal(vault.migrateData(legacy).accounts[0].family, '谷歌系列') // 已有数据不删改，界面映射 Google
+  assert.equal(companyOf(legacy.accounts[0]), 'Google')
 })
 
 import { filterPayments, paymentChain, paymentSummary, paymentsOfBank, PAYMENT_REGIONS } from '../src/logic.js'
@@ -222,7 +275,7 @@ test('钱包/支付层：种子支付链 银行卡->钱包->App，地区筛选�
   assert.ok(filterPayments(d, { payType: '加密货币' }).every(p => p.payType === '加密货币'))
   assert.equal(stats(d).paymentCount, pays.length)
   assert.equal(stats(d).byPaymentRegion.reduce((n, r) => n + r.count, 0), pays.length)
-  assert.ok(PAYMENT_REGIONS.includes('韩国') && PAYMENT_REGIONS.includes('越南') && PAYMENT_REGIONS.includes('欧洲'))
+  assert.deepEqual(PAYMENT_REGIONS, []) // 支付地区不写死
   assert.ok(paymentSummary(applePay).includes('手机钱包'))
 })
 test('支付工具拒绝完整卡号/私钥/助记词，尾号只4位，关联卡须存在', () => {
@@ -258,7 +311,7 @@ test('Touch ID：mock 开启/解锁/关闭/失败回退/无设备禁用', async 
   let fingerOk = true
   const mgr = createTouchIdManager({ platform: 'darwin', file,
     systemPreferences: { canPromptTouchID: () => true,
-      promptTouchID: async () => { if (!fingerOk) throw new Error('cancel') } },
+      promptTouchID: async () => { if (fingerOk === 'cancel') throw new Error('User canceled.'); if (fingerOk === 'mismatch') throw new Error('Authentication failed.'); if (!fingerOk) throw new Error('cancel') } },
     safeStorage: { isEncryptionAvailable: () => true,
       encryptString: s => Buffer.from('enc:' + Buffer.from(s).toString('base64')),
       decryptString: b => Buffer.from(b.toString().slice(4), 'base64').toString() } })
@@ -267,9 +320,23 @@ test('Touch ID：mock 开启/解锁/关闭/失败回退/无设备禁用', async 
   assert.equal((await mgr.enable('master-123')).ok, true); assert.equal(mgr.enabled(), true)
   assert.ok(!fs.readFileSync(file, 'utf8').includes('master-123')) // 落盘不是明文
   const u = await mgr.unlock(); assert.equal(u.ok, true); assert.equal(u.password, 'master-123')
-  fingerOk = false
-  assert.equal((await mgr.unlock()).ok, false) // 取消/失败回退主密码
-  assert.equal(mgr.enabled(), true) // 指纹失败不删条目
+  assert.equal((await mgr.verify()).ok, true) // 只验指纹不取主密码
+  fingerOk = 'cancel'
+  assert.equal((await mgr.verify()).code, 'cancelled') // 取消单独分类，不计失败
+  assert.equal((await mgr.unlock()).code, 'cancelled')
+  assert.equal(mgr.enabled(), true) // 取消不删条目、指纹保持开启
+  fingerOk = 'mismatch'
+  assert.equal((await mgr.unlock()).code, 'mismatch') // 只有不匹配才计数
+  assert.equal(mgr.enabled(), true)
+  // 主密码解锁/改主密码同步条目保持开启；条目无法解密才关闭并说明原因
+  assert.equal(mgr.syncWithMaster('master-123').enabled, true)
+  const sync = mgr.syncWithMaster('master-456')
+  assert.equal(sync.enabled, true); assert.ok(sync.notice.includes('保持开启'))
+  fingerOk = true
+  assert.equal((await mgr.unlock()).password, 'master-456') // 条目已同步新主密码
+  fs.writeFileSync(file, 'not-json') // 条目损坏无法解密
+  const bad = mgr.syncWithMaster('master-456')
+  assert.equal(bad.enabled, false); assert.ok(bad.notice.includes('指纹已关闭')) // 关闭必须说明原因
   mgr.disable(); assert.equal(mgr.enabled(), false)
   const noDev = createTouchIdManager({ platform: 'darwin', file,
     systemPreferences: { canPromptTouchID: () => false, promptTouchID: async () => {} },
@@ -278,4 +345,348 @@ test('Touch ID：mock 开启/解锁/关闭/失败回退/无设备禁用', async 
   const win = createTouchIdManager({ platform: 'win32', file,
     systemPreferences: { canPromptTouchID: () => true }, safeStorage: { isEncryptionAvailable: () => true } })
   assert.equal(win.available().ok, false)
+})
+
+test('自定义字段：账号与全部身份增删改、搜索字段名和值、迁移默认空不丢数据', () => {
+  const d = vault.seedData()
+  const acc = d.accounts.find(a => a.name === 'ChatGPT')
+  acc.customFields = [{ name: '订阅到期', value: '2027-06-01' }, { name: '  ', value: '空名丢弃' }]
+  assert.deepEqual(normalizeCustomFields(acc.customFields), [{ name: '订阅到期', value: '2027-06-01' }])
+  acc.customFields = normalizeCustomFields(acc.customFields)
+  assert.equal(filterAccounts(d, { query: '订阅到期' }).length, 1) // 搜字段名
+  assert.equal(filterAccounts(d, { query: '2027-06-01' }).length, 1) // 搜值
+  acc.customFields[0].value = '2028-01-01' // 改
+  assert.equal(filterAccounts(d, { query: '2028-01-01' }).length, 1)
+  acc.customFields.splice(0, 1) // 删
+  assert.equal(filterAccounts(d, { query: '订阅到期' }).length, 0)
+  for (const t of ['phone','wechat','email','bank','payment']) {
+    const i = d.identities.find(x => x.type === t)
+    i.customFields = [...(i.customFields || []), { name: '自定义' + t, value: '值' + t }]
+  }
+  assert.deepEqual(vault.validateData(d), [])
+  const bad = JSON.parse(JSON.stringify(d))
+  bad.accounts[0].customFields = [{ name: '', value: 'x' }]
+  assert.ok(vault.validateData(bad).some(e => e.includes('自定义字段')))
+  // 旧数据无 customFields/银行卡新字段：迁移默认空，条数不变，旧后四位保留
+  const old = vault.seedData()
+  for (const a of old.accounts) delete a.customFields
+  for (const i of old.identities) { delete i.customFields
+    if (i.type === 'bank') for (const k of ['branch','cardNumber','interbankNo','address','phone','expiryDate','currency']) delete i[k] }
+  const nA = old.accounts.length, nI = old.identities.length
+  const m = vault.migrateData(JSON.parse(JSON.stringify(old)))
+  assert.equal(m.accounts.length, nA); assert.equal(m.identities.length, nI)
+  assert.ok(m.accounts.every(a => Array.isArray(a.customFields)))
+  assert.ok(m.identities.every(i => Array.isArray(i.customFields)))
+  const bank = m.identities.find(i => i.type === 'bank')
+  assert.equal(bank.cardNumber, ''); assert.equal(bank.branch, ''); assert.ok(bank.last4)
+  assert.deepEqual(vault.validateData(m), [])
+  // 支付工具自定义字段仍拒绝私钥/完整卡号
+  const badPay = JSON.parse(JSON.stringify(d))
+  badPay.identities.find(i => i.type === 'payment').customFields = [{ name: 'x', value: '4111111111111111' }]
+  assert.ok(vault.validateData(badPay).some(e => e.includes('禁止保存')))
+})
+
+test('证件照片：增删/加密存储/元数据剥离/合并保留旧图/迁移/搜索', async () => {
+  const { filterDocuments, stats: st2 } = await import('../src/logic.js')
+  const d = vault.seedData()
+  assert.equal(d.documents.length, 1)
+  assert.equal(d.documents[0].holderName, '惠平平')
+  assert.equal(d.documents[0].holderPinyin, 'HuiPingping')
+  assert.deepEqual(vault.validateData(d), [])
+  assert.equal(st2(d).documentCount, 1)
+  // 照片随整库加密：密文不含照片 base64 与证件号，解密可取回
+  const enc = vault.encryptData(d, 'master-123')
+  assert.ok(!enc.includes(d.documents[0].photos[0].data.slice(0, 60)))
+  assert.ok(!enc.includes('000000000000000000'))
+  assert.equal(vault.decryptData(enc, 'master-123').documents[0].photos[0].data,
+    d.documents[0].photos[0].data)
+  // 元数据剥离：界面拿不到 base64，只知有图
+  const stripped = vault.stripDocumentPhotos(d.documents)
+  assert.equal(stripped[0].photos[0].has, true)
+  assert.equal(stripped[0].photos[0].data, undefined)
+  // 保存合并：只有元数据保留旧图，null 删图，新 data 换图
+  const kept = vault.mergeDocumentPhotos(stripped, d.documents)
+  assert.equal(kept[0].photos[0].data, d.documents[0].photos[0].data)
+  const removed = vault.mergeDocumentPhotos(
+    [{ ...stripped[0], photoCount: 1, photos: [null] }], d.documents)
+  assert.equal(removed[0].photos[0], null)
+  // 新增/删除证件与搜索（类型/姓名/证件号/自定义字段）
+  d.documents.push({ id: 'doc-2', docType: '护照', holderName: '惠平平', holderPinyin: 'HuiPingping',
+    docNumber: 'E00000000', expiryDate: '2030-01-01', issuer: '示例', note: '',
+    customFields: [{ name: '签证页', value: '示例值' }], photoCount: 1, photos: [null] })
+  assert.equal(filterDocuments(d, '护照').length, 1)
+  assert.equal(filterDocuments(d, '惠平平').length, 2)
+  assert.equal(filterDocuments(d, 'E00000000').length, 1)
+  assert.equal(filterDocuments(d, '签证页').length, 1)
+  d.documents = d.documents.filter(x => x.id !== 'doc-2')
+  assert.equal(filterDocuments(d, '护照').length, 0)
+  // 校验：照片格式/过大/有效期错误拒绝，错误不拼证件号
+  const bad = JSON.parse(JSON.stringify(d))
+  bad.documents[0].photos[0] = { name: 'x.txt', mime: 'text/plain', size: 3, data: 'abc' }
+  assert.ok(vault.validateData(bad).some(e => e.includes('证件照片格式')))
+  const bad2 = JSON.parse(JSON.stringify(d)); bad2.documents[0].expiryDate = '2035/01/01'
+  assert.ok(vault.validateData(bad2).every(e => !e.includes('000000000000000000')))
+  // 旧数据无 documents/settings.photoDir：迁移补空，条数不变
+  const old = vault.seedData(); delete old.documents; delete old.settings.photoDir
+  const n = old.accounts.length, m = vault.migrateData(JSON.parse(JSON.stringify(old)))
+  assert.deepEqual(m.documents, []); assert.equal(m.settings.photoDir, '')
+  assert.equal(m.accounts.length, n); assert.deepEqual(vault.validateData(m), [])
+})
+
+
+test('模块隔离：status 通道失败不拖垮 data，坏模块单独隔离', async () => {
+  const { loadModules, normalizeAppData, emptyAppData } = await import('../src/logic.js')
+  const seed = vault.seedData()
+  const r = await loadModules({
+    status: async () => { throw new Error('status 通道无响应') },
+    data: async () => seed,
+    documents: async () => { throw new Error('证件模块失败') },
+  })
+  assert.equal(r.values.status, null)
+  assert.match(r.errors.status, /status/)
+  assert.equal(r.values.data.accounts.length, seed.accounts.length) // 首页数据照常
+  assert.equal(r.errors.data, '')
+  assert.match(r.errors.documents, /证件/)
+  const bad = normalizeAppData({ accounts: seed.accounts, identities: seed.identities,
+    bindings: seed.bindings, documents: '坏了', settings: seed.settings })
+  assert.equal(bad.data.accounts.length, seed.accounts.length)
+  assert.deepEqual(bad.data.documents, [])
+  assert.match(bad.errors.documents, /隔离/)
+  assert.equal(emptyAppData().accounts.length, 0)
+})
+
+test('证件类型张数：默认张数/自定义张数/只有身份证正反面/顺序编号查询', async () => {
+  const { DOCUMENT_TYPES, defaultPhotoCountForType, photoLabel, normalizeDocument, filterDocuments } =
+    await import('../src/logic.js')
+  for (const t of ['身份证', '护照', '驾照', '学历', '毕业证', '学位证', '户口本', '银行卡照片', '其他'])
+    assert.ok(DOCUMENT_TYPES.includes(t), t)
+  assert.equal(defaultPhotoCountForType('身份证'), 2)
+  assert.equal(defaultPhotoCountForType('护照'), 1)
+  assert.equal(defaultPhotoCountForType('驾照'), 2)
+  assert.equal(defaultPhotoCountForType('学历'), 2)
+  assert.equal(photoLabel('身份证', 0), '正面'); assert.equal(photoLabel('身份证', 1), '反面')
+  assert.equal(photoLabel('护照', 0), '第1张'); assert.equal(photoLabel('驾照', 1), '第2张')
+  assert.equal(photoLabel('学历', 1), '第2张'); assert.equal(photoLabel('自定义证件', 3), '第4张')
+  const custom = normalizeDocument({ id: 'c1', docType: '居住证', photoCount: 3,
+    photos: [{ name: 'a.png' }, null, { name: 'c.png' }] })
+  assert.equal(custom.photoCount, 3); assert.equal(custom.photos.length, 3)
+  assert.equal(custom.photos[0].name, 'a.png'); assert.equal(custom.photos[2].name, 'c.png')
+  const d = vault.seedData()
+  d.documents.push({ id: 'doc-edu', docType: '学历', holderName: '惠平平', photoCount: 2,
+    photos: [{ name: '毕业证.jpg', mime: 'image/jpeg', size: 10, data: 'AA' },
+             { name: '学位证.jpg', mime: 'image/jpeg', size: 10, data: 'BB' }], customFields: [] })
+  assert.equal(filterDocuments(d, '学历').length, 1)
+  assert.equal(filterDocuments(d, '第2张').length, 1) // 按上传顺序编号查询（身份证不叫第2张）
+  assert.equal(filterDocuments(d, '学位证.jpg').length, 1)
+  assert.deepEqual(vault.validateData(d), [])
+  const badCount = JSON.parse(JSON.stringify(d)); badCount.documents[0].photoCount = 11
+  assert.ok(vault.validateData(badCount).some(e => e.includes('1-10张')))
+})
+
+test('证件旧正反面迁移到照片数组不丢，合并按顺序保留/删除', () => {
+  const old = vault.seedData()
+  old.documents = [{ id: 'old-id', docType: '身份证', holderName: '惠平平',
+    photos: { front: { name: '正.png', mime: 'image/png', size: 3, data: 'AAA' },
+              back: { name: '反.png', mime: 'image/png', size: 3, data: 'BBB' } } },
+    { id: 'old-pass', docType: '护照', holderName: '惠平平',
+      photos: { front: { name: '护照.png', mime: 'image/png', size: 3, data: 'CCC' }, back: null } }]
+  const m = vault.migrateData(JSON.parse(JSON.stringify(old)))
+  assert.equal(m.documents[0].photoCount, 2)
+  assert.deepEqual(m.documents[0].photos.map(p => p?.data), ['AAA', 'BBB'])
+  assert.equal(m.documents[1].photoCount, 1)
+  assert.deepEqual(m.documents[1].photos.map(p => p?.data), ['CCC'])
+  const stripped = vault.stripDocumentPhotos(m.documents)
+  assert.equal(stripped[0].photos[1].has, true); assert.equal(stripped[0].photos[1].data, undefined)
+  const kept = vault.mergeDocumentPhotos(stripped, m.documents)
+  assert.deepEqual(kept[0].photos.map(p => p?.data), ['AAA', 'BBB'])
+  const removed = vault.mergeDocumentPhotos(
+    [{ ...stripped[0], photos: [stripped[0].photos[0], null] }], m.documents)
+  assert.equal(removed[0].photos[0].data, 'AAA'); assert.equal(removed[0].photos[1], null)
+  assert.deepEqual(vault.validateData(m), [])
+})
+
+test('数据页只留身份：类型切换筛选、身份全部信息展开', () => {
+  const d = vault.seedData()
+  assert.deepEqual(IDENTITY_FILTERS.map(f => f.type), ['all', 'phone', 'wechat', 'email', 'bank', 'payment'])
+  assert.equal(filterIdentities(d, 'all').length, d.identities.length)
+  for (const t of ['phone', 'wechat', 'email', 'bank', 'payment'])
+    assert.ok(filterIdentities(d, t).every(i => i.type === t))
+  assert.equal(IDENTITY_FILTERS.slice(1).reduce((n, f) => n + filterIdentities(d, f.type).length, 0), d.identities.length)
+  const phone = d.identities.find(i => i.type === 'phone')
+  const pl = Object.fromEntries(identityDetailLines(d, phone))
+  assert.ok(pl['运营商'] && pl['月费'].includes('39'))
+  assert.ok(!('已绑定' in pl)) // 绑定已下线，身份卡不显示绑定
+  assert.ok(!Object.values(pl).some(v => /Google|Facebook/.test(v)))
+  const bank = d.identities.find(i => i.type === 'bank' && i.bank === '汇丰银行')
+  const bl = Object.fromEntries(identityDetailLines(d, bank))
+  assert.equal(bl['卡号'], '4111 1111 1111 1111'); assert.ok(bl['开户行支行'] && !bl['联行号'] && !bl['地址'])
+  const pay = d.identities.find(i => i.type === 'payment')
+  assert.ok(identityDetailLines(d, pay).length >= 3)
+})
+
+test('空库启动与清空示例（原型126/127）：新装无种子，只删示例保留真实', () => {
+  const e = vault.emptyData()
+  assert.deepEqual([e.accounts.length, e.identities.length, e.documents.length, e.bindings.length], [0,0,0,0])
+  assert.equal(emptyAppData().accounts.length, 0)
+  const d = vault.seedData()
+  d.accounts.push({ id:'real-1', name:'我的真实账号', category:'其他', username:'real-user', note:'', customFields:[] })
+  d.identities.push({ id:'real-phone', type:'phone', label:'13800138000', customFields:[] })
+  d.bindings.push({ accountId:'real-1', identityId:'real-phone', kinds:['login'] })
+  const { data, removed } = clearSeedData(d)
+  assert.equal(data.accounts.length, 1); assert.equal(data.accounts[0].id, 'real-1')
+  assert.equal(data.identities.length, 1); assert.equal(data.documents.length, 0)
+  assert.equal(data.bindings.length, 1); assert.ok(removed.accounts > 20 && removed.documents === 1)
+  assert.equal(filterIdentities(data, 'phone').length, 1)
+})
+
+
+test('统一列表与标签数据化：搜索条件、分类增删、证件类型、示例银行卡清空', async () => {
+  const { taxonomyOptions, documentTypeOptions, setTaxonomy, filterBanks: fb, filterPayments: fp, filterDocuments: fd } = await import('../src/logic.js')
+  const d = vault.seedData()
+  assert.ok(taxonomyOptions(d, 'categories').includes('互联网'))
+  assert.ok(taxonomyOptions(d, 'companies').includes('Google'))
+  let next = setTaxonomy(d, 'categories', [...taxonomyOptions(d, 'categories'), '证券'])
+  assert.ok(taxonomyOptions(next, 'categories').includes('证券'))
+  next = setTaxonomy(next, 'categories', taxonomyOptions(next, 'categories').filter(x => x !== '证券'))
+  assert.ok(!taxonomyOptions(next, 'categories').includes('证券'))
+  next = setTaxonomy(next, 'documentTypes', [{ name: '护照', photoCount: 1 }, { name: '学历', photoCount: 2 }])
+  assert.deepEqual(documentTypeOptions(next), [{ name: '护照', photoCount: 1 }, { name: '学历', photoCount: 2 }])
+  assert.equal(fb(d, { query: '汇丰', cardType: '信用卡', currency: 'HKD' }).length, 1)
+  assert.equal(fp(d, { query: '八达通', region: '中国香港' }).length, 1)
+  assert.equal(fd(d, { query: '惠平平', docType: '身份证' }).length, 1)
+  const cleared = clearSeedData(d)
+  assert.equal(cleared.data.identities.filter(i => i.type === 'bank').length, 0) // 两张假银行卡一并清
+})
+
+test('简化筛选/证件同一弹框张数/唯一性警告', async () => {
+  const { clampPhotoCount, normalizeDocument, findDuplicateAccounts } = await import('../src/logic.js')
+  assert.equal(clampPhotoCount(10), 10); assert.equal(clampPhotoCount(99), 10); assert.equal(clampPhotoCount(0), 1)
+  const doc = normalizeDocument({ id:'d10', docType:'居住证', photoCount:10, photos:Array(10).fill(null) })
+  assert.equal(doc.photoCount, 10); assert.equal(doc.photos.length, 10)
+  const d = vault.seedData()
+  const g = d.accounts.find(a => a.name === 'Google / Chrome')
+  assert.ok(filterAccounts(d, { query: g.username }).some(a => a.id === g.id)) // 用户名/邮箱搜
+  const phone = d.identities.find(i => i.type === 'phone')
+  assert.ok(filterAccounts(d, { query: phone.label }).length >= 1) // 绑定手机号搜
+  assert.ok(filterAccounts(d, { family: 'Google' }).every(a => companyOf(a) === 'Google')) // 只靠公司筛
+  const dup = findDuplicateAccounts(d, { name: g.name, username: g.username })
+  assert.equal(dup.length, 1); assert.ok(dup[0].values.includes(g.username.toLowerCase()))
+  assert.equal(findDuplicateAccounts(d, { id: g.id, name: g.name, username: g.username }).length, 0) // 编辑自己不误报
+  assert.equal(findDuplicateAccounts(d, { name: g.name, username: 'other@example.com' }).length, 0)
+  const dupPhone = findDuplicateAccounts(d, { name: g.name, username: '', identityLabels: [phone.label] })
+  assert.ok(dupPhone.length >= 1)
+})
+
+test('解锁持久：数据目录固定，热更新/打包不覆盖 vault 与 Touch ID', async () => {
+  const fs = await import('node:fs')
+  const main = fs.readFileSync(new URL('../main.js', import.meta.url), 'utf8')
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.match(main, /const DATA_DIR_NAME = 'PersonalInfo'/) // 目录名固定，不随产品名/主题变
+  assert.match(main, /path\.join\(dataDir\(\), 'vault\.enc'\)/)
+  assert.match(main, /path\.join\(dataDir\(\), 'touchid\.json'\)/)
+  assert.match(main, /renderer-dist.*index\.html/) // 热更新只换界面目录
+  assert.ok(!/unlinkSync\(vaultFile|rmSync\(dataDir|rmSync\(vaultFile/.test(main)) // 永不删库
+  assert.equal(pkg.build.appId, 'com.guoyuan.personal-info') // appId 固定，钥匙串/Touch ID 条目不失效
+  assert.equal(pkg.version, '1.0.0')
+})
+test('完整界面：侧栏含数据/账号/绑定关系/银行卡/钱包支付/证件/设置，账号表单支持绑定与主身份', async () => {
+  const fs = await import('node:fs')
+  const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  const navs = [...app.matchAll(/class="nav"[^>]*>([^<]+)<\/div>/g)].map(m => m[1].trim())
+  assert.deepEqual(navs, ['数据', '账号', '绑定关系', '银行卡', '钱包 / 支付', '证件', '设置 / 安全'])
+  for (const m of ['mainIdentityId', '主身份', '依赖账号', '绑定身份与主身份', '设为', '设为主身份', '添加绑定身份', '解除', 'openAccountForm', 'saveAccount', 'saveRelAdd', 'saveCard', 'savePayment'])
+    assert.ok(app.includes(m), m)
+})
+
+test('支付方式与自定义字段可搜索持久化字段', () => {
+  const d = vault.seedData()
+  d.accounts.push({ id:'jd', name:'京东', category:'购物', username:'jd-user', paymentMethod:'微信支付', customFields:[{name:'会员等级',value:'PLUS'}] })
+  d.accounts.push({ id:'amz', name:'亚马逊', category:'购物', username:'amz-user', paymentMethod:'Apple Pay', customFields:[] })
+  assert.ok(filterAccounts(d, { query: '微信支付' }).some(a => a.id === 'jd'))
+  assert.ok(filterAccounts(d, { query: 'apple pay' }).some(a => a.id === 'amz'))
+  assert.ok(filterAccounts(d, { query: 'PLUS' }).some(a => a.id === 'jd')) // 自定义字段值可搜
+  assert.ok(filterAccounts(d, { query: '会员等级' }).some(a => a.id === 'jd')) // 自定义字段名可搜
+})
+
+test('数据页身份切换与账号列表：类型切换、搜索字段、主身份待补筛选', async () => {
+  const { mainIdentityOf, accountsMissingMain, accountBindings, identityAccounts } = await import('../src/logic.js')
+  const fs = await import('node:fs')
+  const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  assert.ok(app.includes('switchIdentityType') && app.includes("idType = ref('phone')"))
+  assert.ok(app.includes('＋ 新增账号') && app.includes('account-table') && app.includes('account-toolbar'))
+  assert.ok(app.includes('＋ 新增身份') && app.includes('＋ 新增银行卡') && app.includes('＋ 新增支付工具'))
+  const d = vault.seedData()
+  const google = d.accounts.find(a => a.name === 'Google / Chrome')
+  const gmail = d.identities.find(i => i.type === 'email' && i.label.includes('gmail'))
+  assert.equal(mainIdentityOf(d, google).id, google.mainIdentityId)
+  assert.ok(google.mainIdentityId && google.mainIdentityId !== gmail.id) // 主身份是手机号，不是 notify 邮箱
+  assert.ok(accountBindings(d, google.id).length >= 2)
+  assert.ok(identityAccounts(d, google.mainIdentityId).some(r => r.account.id === google.id))
+  const bare = { ...d, accounts: [...d.accounts, { id: 'acc-bare', name: '未归属', category: '其他', family: '其他', customFields: [] }] }
+  assert.equal(accountsMissingMain(bare).length, 1)
+  assert.equal(accountsMissingMain(d).length, 0) // 种子账号均有主身份
+  assert.equal(filterAccounts(bare, { main: 'missing' }).length, 1)
+  assert.equal(filterAccounts(bare, { main: 'set' }).length, d.accounts.length)
+  // 主身份必须是已绑定身份：校验拒绝
+  const bad = JSON.parse(JSON.stringify(bare)); bad.accounts.find(a => a.id === 'acc-bare').mainIdentityId = d.identities[0].id
+  assert.ok(vault.validateData(bad).some(e => e.includes('主身份')))
+  const bad2 = JSON.parse(JSON.stringify(d)); bad2.accounts[0].mainIdentityId = d.identities.find(i => !bad2.bindings.some(b => b.accountId === bad2.accounts[0].id && b.identityId === i.id)).id
+  assert.ok(vault.validateData(bad2).some(e => e.includes('主身份')))
+})
+
+test('完整增删改查：账号表单/绑定/银行卡/支付/证件标记与自定义分类校验', async () => {
+  const fs = await import('node:fs')
+  const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  for (const m of ['openAccountForm', 'saveAccount', 'deleteAccount', 'setMainIdentity', 'addDetailBinding', 'removeBinding',
+    'saveRelAdd', 'saveBindingEdit', 'openCardForm', 'saveCard', 'deleteCard', 'openPayForm', 'savePayment', 'deletePayment',
+    'openDocForm', 'saveDocument', 'deleteDocument', 'revealPassword', 'copyPassword', 'confirmSetPassword'])
+    assert.ok(app.includes(m), m)
+  for (const gone of ['极简三页', '＋ 新增基础信息', 'basic-info', 'BASIC_INFO_TYPE'])
+    assert.ok(!app.includes(gone), gone)
+  // 分类可自定义：vault 校验不再拒绝非内置分类
+  const d = vault.emptyData()
+  d.accounts.push({ id: 'acc-x', name: '我的证券', category: '证券', family: '自定义公司', region: '中国香港', username: 'u', mainIdentityId: null, customFields: [] })
+  assert.deepEqual(vault.validateData(d), [])
+  // 关系读写：删除身份清掉主身份引用与支付出钱卡
+  const r = JSON.parse(JSON.stringify(vault.seedData()))
+  const bank = r.identities.find(i => i.type === 'bank' && i.bank === '汇丰银行')
+  r.identities = r.identities.filter(i => i.id !== bank.id)
+  r.bindings = r.bindings.filter(b => b.identityId !== bank.id)
+  for (const i of r.identities) if (i.type === 'payment' && i.bankId === bank.id) i.bankId = null
+  for (const a of r.accounts) if (a.mainIdentityId === bank.id) a.mainIdentityId = null
+  assert.deepEqual(vault.validateData(r), [])
+  assert.ok(r.identities.filter(i => i.type === 'payment').every(p => p.bankId !== bank.id))
+  // 绑定类型至少一种，主身份必须仍绑定
+  const badKinds = JSON.parse(JSON.stringify(vault.seedData()))
+  badKinds.bindings[0].kinds = []
+  assert.ok(vault.validateData(badKinds).some(e => e.includes('关联类型')))
+})
+
+test('解锁页：锁定模糊遮罩、自动指纹、取消不计数、不匹配3次出主密码、可改用主密码', async () => {
+  const { unlockMode, nextTouchFailures, TOUCH_MAX_FAILURES } = await import('../src/logic.js')
+  assert.equal(TOUCH_MAX_FAILURES, 3)
+  assert.equal(unlockMode({ hasVault: false, touchEnabled: true, touchOk: true }), 'setup')
+  assert.equal(unlockMode({ touchEnabled: true, touchOk: true, touchFailures: 0 }), 'fingerprint') // 打开直接指纹
+  assert.equal(unlockMode({ touchEnabled: true, touchOk: true, touchFailures: 1 }), 'fingerprint') // 失败1次可重试
+  assert.equal(unlockMode({ touchEnabled: true, touchOk: true, touchFailures: 2 }), 'fingerprint') // 失败2次可重试
+  assert.equal(unlockMode({ touchEnabled: true, touchOk: true, touchFailures: 3 }), 'password') // 失败3次才主密码
+  assert.equal(unlockMode({ touchEnabled: false, touchOk: true }), 'password') // 未开启直接主密码
+  assert.equal(unlockMode({ touchEnabled: true, touchOk: false }), 'password') // 设备不可用直接主密码
+  assert.equal(nextTouchFailures(0, 'mismatch'), 1); assert.equal(nextTouchFailures(2, 'mismatch'), 3)
+  assert.equal(nextTouchFailures(0, 'cancelled'), 0); assert.equal(nextTouchFailures(2, 'cancelled'), 2) // 取消不计数
+  assert.equal(nextTouchFailures(1, 'lockout'), 1); assert.equal(nextTouchFailures(1, 'unknown'), 1)
+  assert.equal(unlockMode({ touchEnabled: true, touchOk: true, touchFailures: 0, usePassword: true }), 'password') // 随时改用主密码
+  const fs = await import('node:fs')
+  const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  for (const m of ['lock-overlay', 'locked-blur', 'backdrop-filter: blur(18px)', 'filter: blur(14px)',
+    "unlockView === 'fingerprint'", '按指纹解锁', '按指纹重试', '改用主密码', '改用指纹解锁', '已取消指纹验证，不计失败次数', '指纹不匹配3次，请输入主密码', '主密码解锁后指纹保持开启',
+    'autoTouchDoneEpisode', 'touchFailures.value = nextTouchFailures(touchFailures.value, r.code)', 'useMasterPassword'])
+    assert.ok(app.includes(m), m)
+  assert.ok(!app.includes('用 Touch ID 解锁</button>')) // 不再让用户先选指纹/密码
+  // 锁定页不展示「郭元信息」：解锁卡无品牌文字，侧栏品牌锁定隐藏，只留解锁卡
+  const lockSection = app.slice(app.indexOf('class="lock-overlay"'))
+  assert.ok(!lockSection.includes('郭元信息'), '锁定页仍有郭元信息')
+  assert.ok(!app.includes('brand-big'), '锁定页品牌样式未删')
+  assert.ok(app.includes('<div v-if="!locked" class="brand"><img class="brand-icon" :src="appIcon" alt="">MyInfo</div>'), '侧栏品牌锁定未隐藏')
+  assert.ok(app.includes("import appIcon from './assets/icon.png'"), '应用内图标未与桌面同图')
 })

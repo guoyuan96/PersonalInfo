@@ -1,4 +1,4 @@
-// 个人信息管理 Electron 主进程：加密库只在主进程解锁/保存，渲染层拿不到明文密码
+// MyInfo Electron 主进程：加密库只在主进程解锁/保存，渲染层拿不到明文密码
 // （复制密码由主进程写剪贴板；查看密码验主密码后单条返回，15 秒隐藏在界面层）。
 // 数据 ~/Library/Application Support/PersonalInfo/vault.enc；热更新读数据目录 renderer-dist，不读桌面。
 const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, systemPreferences, safeStorage } = require('electron')
@@ -16,6 +16,24 @@ try { fs.mkdirSync(path.join(dataDir(), 'logs'), { recursive: true }); app.setPa
 let win = null, quitting = false
 let masterPassword = null, data = null // 仅内存；锁定/退出即清空
 const unlocked = () => !!(masterPassword && data)
+// 查看明文验证会话：指纹/主密码验证一次有效1小时，期内免验；锁定/退出即清
+const REVEAL_VALID_MS = 60 * 60 * 1000
+let revealValidUntil = 0, autoLockTimer = null
+const grantReveal = () => { revealValidUntil = Date.now() + REVEAL_VALID_MS }
+function lockApp(notify = true) {
+  masterPassword = null; data = null; revealValidUntil = 0
+  clearTimeout(autoLockTimer); autoLockTimer = null
+  if (notify && win && !win.isDestroyed()) win.webContents.send('pi:locked')
+}
+// 自动锁定：从解锁起计时（默认4小时），点X隐藏窗口不重置、不上锁；活动不顺延
+function scheduleAutoLock() {
+  clearTimeout(autoLockTimer); autoLockTimer = null
+  const mins = data?.settings?.lockMinutes ?? 240
+  if (!unlocked() || !mins) return
+  autoLockTimer = setTimeout(() => lockApp(), mins * 60000)
+  autoLockTimer.unref?.()
+}
+function onUnlocked() { grantReveal(); scheduleAutoLock() }
 
 function logError(source, message) {
   // 日志绝不写密码/卡号：只写来源与错误消息（消息里不拼任何用户数据）
@@ -27,8 +45,11 @@ function logError(source, message) {
 function publicData() {
   if (!data) return null
   const { passwords, ...rest } = data
-  return { ...rest, hasPassword: Object.fromEntries(Object.keys(passwords || {}).map(k => [k, true])) }
+  // 证件照片 base64 不随整库下发界面，只给元数据；点开经 pi:get-photo 单张取
+  return { ...rest, documents: vault.stripDocumentPhotos(data.documents),
+    hasPassword: Object.fromEntries(Object.keys(passwords || {}).map(k => [k, true])) }
 }
+const photoDirDefault = () => data?.settings?.photoDir || app.getPath('downloads')
 function persist() {
   const errs = vault.validateData(data)
   if (errs.length) throw new Error(errs[0])
@@ -54,6 +75,7 @@ function startHotReload() {
 function createWindow() {
   if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return win }
   const w = new BrowserWindow({ width: 980, height: 680, minWidth: 880, minHeight: 600,
+    title: 'MyInfo',
     backgroundColor: '#eef6f8',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false } })
   win = w
@@ -64,17 +86,18 @@ function createWindow() {
 }
 app.whenReady().then(() => { createWindow(); startHotReload() })
 app.on('activate', createWindow)
-app.on('before-quit', () => { quitting = true; masterPassword = null; data = null })
+app.on('before-quit', () => { quitting = true; lockApp(false) }) // 退出进程即上锁清密钥；点X只隐藏不走这里
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 ipcMain.handle('pi:status', () => ({ ok: true, hasVault: fs.existsSync(vaultFile()), unlocked: unlocked(),
   version: app.getVersion(), dataDir: dataDir(), logFile: logFile(),
-  touchId: { ...touchId.available(), enabled: touchId.enabled() } }))
+  downloadsDir: app.getPath('downloads'),
+  revealValidUntil, touchId: { ...touchId.available(), enabled: touchId.enabled() } }))
 ipcMain.handle('pi:setup', (_e, password) => {
   try {
     if (fs.existsSync(vaultFile())) throw new Error('已经设置过主密码，请直接解锁')
     if (!password || String(password).length < 6) throw new Error('主密码至少 6 位')
-    masterPassword = String(password); data = vault.seedData(); persist()
+    masterPassword = String(password); data = vault.emptyData(); persist(); onUnlocked() // 新装空库启动，不注入种子假数据（原型127）
     return { ok: true, data: publicData() }
   } catch (e) { masterPassword = null; data = null; logError('setup', e.message); return fail(e) }
 })
@@ -82,8 +105,12 @@ ipcMain.handle('pi:unlock', (_e, password) => {
   try {
     data = vault.migrateData(vault.readVaultFile(vaultFile(), String(password || ''))) // 旧数据迁移69-74，默认类型见 vault.cjs
     const errs = vault.validateData(data); if (errs.length) throw new Error('数据校验失败：' + errs[0])
-    masterPassword = String(password)
-    return { ok: true, data: publicData() }
+    masterPassword = String(password); onUnlocked()
+    // 主密码解锁不关指纹：条目旧了就同步更新保持开启，无法解密才关闭并把原因告诉界面
+    const touch = touchId.syncWithMaster(masterPassword)
+    if (touch.notice) logError('touchid-sync', touch.notice)
+    return { ok: true, data: publicData(), touchNotice: touch.notice,
+      touchId: { ...touchId.available(), enabled: touch.enabled } }
   } catch (e) { masterPassword = null; data = null; return { ok: false, error: '主密码不正确' } }
 })
 ipcMain.handle('pi:touchid-enable', async (_e, { master }) => {
@@ -99,24 +126,26 @@ ipcMain.handle('pi:touchid-disable', () => { touchId.disable()
   return { ok: true, touchId: { ...touchId.available(), enabled: false } } })
 ipcMain.handle('pi:touchid-unlock', async () => {
   const r = await touchId.unlock()
-  if (!r.ok) return { ok: false, error: r.error }
+  if (!r.ok) return { ok: false, code: r.code, error: r.error } // code 给界面区分取消/不匹配，取消不计数
   try {
     data = vault.migrateData(vault.readVaultFile(vaultFile(), r.password))
     const errs = vault.validateData(data); if (errs.length) throw new Error(errs[0])
-    masterPassword = r.password
+    masterPassword = r.password; onUnlocked()
     return { ok: true, data: publicData() }
-  } catch { masterPassword = null; data = null; touchId.disable()
-    return { ok: false, error: 'Touch ID 条目已失效（可能改过主密码），请用主密码解锁后重新开启' } }
+  } catch { masterPassword = null; data = null // 不静默关闭指纹：改用主密码解锁时同步条目并说明
+    return { ok: false, code: 'entry-stale', error: '指纹条目与当前主密码不一致，请改用主密码解锁，进入后指纹会自动同步保持开启' } }
 })
-ipcMain.handle('pi:lock', () => { masterPassword = null; data = null; return { ok: true } })
+ipcMain.handle('pi:lock', () => { lockApp(false); return { ok: true } })
 ipcMain.handle('pi:get-data', () => unlocked() ? { ok: true, data: publicData() } : { ok: false, error: '已锁定' })
 // 保存整库（不含密码明文通道：passwords 只经 pi:set-password 单条写入）
 ipcMain.handle('pi:save-data', (_e, next) => {
   try {
     if (!unlocked()) throw new Error('已锁定')
-    const merged = vault.migrateData({ ...next, passwords: data.passwords || {} })
+    const merged = vault.migrateData({ ...next, passwords: data.passwords || {},
+      documents: vault.mergeDocumentPhotos(next.documents, data.documents) })
     const errs = vault.validateData(merged); if (errs.length) throw new Error(errs[0])
-    data = merged; persist()
+    const lockChanged = merged.settings?.lockMinutes !== data.settings?.lockMinutes
+    data = merged; persist(); if (lockChanged) scheduleAutoLock()
     return { ok: true, data: publicData() }
   } catch (e) { logError('save-data', e.message); return fail(e) }
 })
@@ -131,11 +160,22 @@ ipcMain.handle('pi:set-password', (_e, { accountId, password }) => {
 function verifyMaster(password) {
   try { vault.readVaultFile(vaultFile(), String(password || '')); return true } catch { return false }
 }
-ipcMain.handle('pi:reveal-password', (_e, { accountId, master }) => {
+ipcMain.handle('pi:reveal-password', async (_e, { accountId, master }) => {
   if (!unlocked()) return { ok: false, error: '已锁定' }
-  if (!verifyMaster(master)) return { ok: false, error: '主密码不正确' }
   const pw = (data.passwords || {})[accountId]
-  return pw ? { ok: true, password: pw } : { ok: false, error: '这个账号没有存密码' }
+  if (!pw) return { ok: false, error: '这个账号没有存密码' }
+  if (Date.now() < revealValidUntil) return { ok: true, password: pw } // 1小时内免验
+  if (master) {
+    if (!verifyMaster(master)) return { ok: false, error: '主密码不正确' }
+    grantReveal(); return { ok: true, password: pw }
+  }
+  // 无免验时最直接调指纹；无指纹设备/未开启/失败则回退主密码输入
+  if (touchId.available().ok && touchId.enabled()) {
+    const v = await touchId.verify()
+    if (v.ok) { grantReveal(); return { ok: true, password: pw } }
+    return { ok: false, needMaster: true, error: v.error + '，请输主密码' }
+  }
+  return { ok: false, needMaster: true }
 })
 ipcMain.handle('pi:copy-password', (_e, { accountId }) => {
   if (!unlocked()) return { ok: false, error: '已锁定' }
@@ -149,8 +189,10 @@ ipcMain.handle('pi:change-password', (_e, { oldPassword, newPassword }) => {
     if (!unlocked()) throw new Error('已锁定')
     if (!verifyMaster(oldPassword)) throw new Error('旧主密码不正确')
     if (!newPassword || String(newPassword).length < 6) throw new Error('新主密码至少 6 位')
-    masterPassword = String(newPassword); persist(); touchId.disable() // 改主密码后 Touch ID 条目失效，需重新开启
-    return { ok: true }
+    masterPassword = String(newPassword); persist()
+    const touch = touchId.syncWithMaster(masterPassword) // 改主密码同步条目，指纹保持开启；关了要说明原因
+    if (touch.notice) logError('touchid-sync', touch.notice)
+    return { ok: true, touchNotice: touch.notice, touchId: { ...touchId.available(), enabled: touch.enabled } }
   } catch (e) { logError('change-password', e.message); return fail(e) }
 })
 ipcMain.handle('pi:export-backup', async () => {
@@ -193,4 +235,42 @@ ipcMain.handle('pi:check-update', () => new Promise((resolve) => {
   req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: '检查更新超时' }) })
   req.on('error', (e) => resolve({ ok: false, error: '检查更新失败：' + e.message }))
 }))
+// ---- 证件照片：选图（默认下载目录，可在设置改）/取图/选默认目录 ----
+// iPhone 上传走 macOS 连续互通：文件对话框是系统 NSOpenPanel，右键菜单若出现
+// 「从 iPhone 导入」即可拍/选；iPhone 相册不能被 App 自动拉取，没有就先隔空投送到下载目录再选。
+const PHOTO_EXT_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+  gif: 'image/gif', heic: 'image/heic', heif: 'image/heif' }
+ipcMain.handle('pi:pick-photo', async () => {
+  try {
+    if (!unlocked()) throw new Error('已锁定')
+    const r = await dialog.showOpenDialog(win, { title: '选择证件照片（可右键试「从 iPhone 导入」）',
+      defaultPath: photoDirDefault(), properties: ['openFile'],
+      filters: [{ name: '图片', extensions: Object.keys(PHOTO_EXT_MIME) }] })
+    if (r.canceled || !r.filePaths?.[0]) return { ok: false, canceled: true }
+    const file = r.filePaths[0], st = fs.statSync(file)
+    if (st.size > vault.PHOTO_MAX_BYTES) throw new Error('照片过大（单张不超过12MB），请压缩后再上传')
+    const ext = path.extname(file).slice(1).toLowerCase()
+    return { ok: true, photo: { name: path.basename(file), mime: PHOTO_EXT_MIME[ext] || 'image/jpeg',
+      size: st.size, data: fs.readFileSync(file).toString('base64') } }
+  } catch (e) { logError('pick-photo', e.message); return fail(e) }
+})
+ipcMain.handle('pi:get-photo', (_e, { docId, index, side }) => {
+  if (!unlocked()) return { ok: false, error: '已锁定' }
+  // 照片按上传顺序数组取图；兼容旧界面 side=front/back
+  const i = Number.isInteger(index) ? index : (side === 'back' ? 1 : 0)
+  const doc = (data.documents || []).find(d => d.id === docId)
+  const p = Array.isArray(doc?.photos) ? doc.photos[i] : doc?.photos?.[side]
+  return p?.data ? { ok: true, dataUrl: 'data:' + p.mime + ';base64,' + p.data }
+    : { ok: false, error: '没有这张照片' }
+})
+ipcMain.handle('pi:choose-photo-dir', async () => {
+  try {
+    if (!unlocked()) throw new Error('已锁定')
+    const r = await dialog.showOpenDialog(win, { title: '选择证件照片默认目录',
+      defaultPath: photoDirDefault(), properties: ['openDirectory', 'createDirectory'] })
+    if (r.canceled || !r.filePaths?.[0]) return { ok: false, canceled: true }
+    data.settings = { ...(data.settings || {}), photoDir: r.filePaths[0] }; persist()
+    return { ok: true, photoDir: r.filePaths[0], data: publicData() }
+  } catch (e) { logError('choose-photo-dir', e.message); return fail(e) }
+})
 ipcMain.handle('pi:client-error', (_e, a) => { logError('renderer:' + (a?.source || ''), a?.message || ''); return { ok: true } })

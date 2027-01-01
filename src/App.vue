@@ -10,7 +10,10 @@ import { IDENTITY_META, LOGIN_METHODS,
   paymentSummary, filterPayments, paymentChain,
   DOCUMENT_DEFAULTS, filterDocuments, documentLabel, normalizeDocument,
   defaultPhotoCountForType, photoLabel, clampPhotoCount, loadModules, normalizeAppData,
-  identityTypeOptions, searchIdentities, identityDetailLines, identityMeta, typeCodeOfInput, learnedFields, withLearnedFields, BASIC_INFO_TYPE, learnedBasicFields, cleanBasicFields, searchBasicInfo, clearSeedData, taxonomyOptions, documentTypeOptions, setTaxonomy, findDuplicateAccounts, unlockMode, nextTouchFailures, TOUCH_MAX_FAILURES } from './logic.js'
+  identityTypeOptions, searchIdentities, identityDetailLines, identityMeta, typeCodeOfInput, learnedFields, withLearnedFields, BASIC_INFO_TYPE, learnedBasicFields, cleanBasicFields, searchBasicInfo, clearSeedData, taxonomyOptions, documentTypeOptions, setTaxonomy, findDuplicateAccounts, unlockMode, nextTouchFailures, TOUCH_MAX_FAILURES,
+  WECHAT_STATUSES, WECHAT_DEFAULTS, normalizeWechat, isLegacyIdentity, EMAIL_PROVIDERS, EMAIL_SOURCE_TYPES, EMAIL_DEFAULTS, normalizeEmail,
+  PAYMENT_CHANNELS, paymentChannelOf, paymentBankIds, paymentChannelCounts, refLabel, APP_REGIONS, APP_COMPANIES, guessAppCompany,
+  appLinksOf, filterApps, appChannelSummary, dataTabsOf, filterDataTab, companyOf, phoneMonthlyTotal, bankLabel, digitsOnly } from './logic.js'
 
 const page = ref('overview') // 只保留三页：overview 数据 / documents 证件 / settings 设置安全
 // 隔离骨架：status 先给默认值，通道失败也先进首页骨架，失败模块单独红字+重试
@@ -52,6 +55,10 @@ const docForm = ref(null), docErr = ref(''), docDetailId = ref(null), docPage = 
 const docDraft = ref({ query: '', docType: '' }), docApplied = ref({ query: '', docType: '' })
 // 数据页极简：一个下拉（只列已添加类型）+搜索框+搜索按钮，点搜索才展示；草稿/生效分离
 const idDraft = ref({ type: '', query: '' }), idApplied = ref({ type: '', query: '' })
+// 数据页：持有物按标签分（手机号/微信/邮箱/银行卡/支付方式/其他），搜索草稿与已生效分离
+const dataTab = ref('phone'), dataDraft = ref(''), dataApplied = ref('')
+// App 页：平台账号 + 注册手机号/微信/邮箱/支付方式
+const appDraft = ref(''), appApplied = ref(''), appPage = ref(1)
 const docThumbs = ref({}), docBigPhoto = ref(null) // 缩略图/大图 dataUrl，锁定即清
 const dialog = ref(null) // {kind, ...}
 const logText = ref(''), updateMsg = ref(''), settingsMsg = ref('')
@@ -78,6 +85,32 @@ const allDocuments = computed(() => data.value?.documents || [])
 const identityTypes = computed(() => data.value ? identityTypeOptions(data.value) : [])
 const shownIdentities = safeComputed('overview', () => data.value ? searchBasicInfo(data.value, idApplied.value.query) : [], [])
 function applyIdentitySearch() { idApplied.value = { type: '', query: idDraft.value.query } }
+const allPhones = computed(() => data.value ? data.value.identities.filter(i => i.type === 'phone') : [])
+const allWechats = computed(() => data.value ? data.value.identities.filter(i => i.type === 'wechat' && !isLegacyIdentity(i)) : [])
+const allEmails = computed(() => data.value ? data.value.identities.filter(i => i.type === 'email') : [])
+const allBanks = computed(() => data.value ? data.value.identities.filter(i => i.type === 'bank') : [])
+const allApps = computed(() => data.value?.accounts || [])
+const dataTabs = computed(() => data.value ? dataTabsOf(data.value) : [])
+const curTab = computed(() => dataTabs.value.find(t => t.key === dataTab.value) || { key: 'phone', label: '手机号', count: 0 })
+const shownTabItems = safeComputed('overview', () => data.value ? filterDataTab(data.value, dataTab.value, dataApplied.value) : [], [])
+const addBtnLabel = computed(() => dataTab.value === 'other' ? '新增基础信息' : '新增' + curTab.value.label)
+const dataTabHint = computed(() => {
+  if (!data.value) return ''
+  if (dataTab.value === 'phone') return `共 ${curTab.value.count} 个号码，月费合计 ${phoneMonthlyTotal(data.value)} 元/月（只算填了月费的）；实名证件从证件页选身份证。`
+  if (dataTab.value === 'wechat') return `共 ${curTab.value.count} 个微信；微信号、昵称、状态、注册手机号（选自己录的手机号，可不选）。`
+  if (dataTab.value === 'email') return `共 ${curTab.value.count} 个邮箱；邮箱地址、服务商、注册来源（独立注册 / 手机号 / 微信）。`
+  if (dataTab.value === 'bank') return `共 ${curTab.value.count} 张银行卡；完整卡号只存本地加密库，不记 CVV；预留手机号、开卡证件从已录数据里选。`
+  if (dataTab.value === 'payment') {
+    const cs = paymentChannelCounts(data.value)
+    return `共 ${curTab.value.count} 个支付方式` + (cs.length ? '：' + cs.map(x => x.name + ' ' + x.count).join(' · ') : '；渠道支持：微信支付 / 支付宝 / 银行卡 / Apple Pay；每个支付方式可绑定多张银行卡。')
+  }
+  return '其他类型（旧版基础信息，自定义字段），保留可编辑、删除。'
+})
+const filteredApps = computed(() => data.value ? filterApps(data.value, appApplied.value) : [])
+const appPageCount = computed(() => Math.max(1, Math.ceil(filteredApps.value.length / 10)))
+const appRows = computed(() => filteredApps.value.slice((appPage.value - 1) * 10, appPage.value * 10)
+  .map(a => ({ ...a, links: appLinksOf(data.value, a) })))
+const appChannelText = computed(() => data.value ? appChannelSummary(data.value) : '')
 const docDetail = computed(() => allDocuments.value.find(d => d.id === docDetailId.value) || null)
 const categoryOptions = computed(() => data.value ? taxonomyOptions(data.value, 'categories') : [])
 const companyOptions = computed(() => data.value ? taxonomyOptions(data.value, 'companies') : [])
@@ -90,7 +123,7 @@ const payRegionOptions = computed(() => data.value ? taxonomyOptions(data.value,
 const docTypes = computed(() => data.value ? documentTypeOptions(data.value) : [])
 const uid = p => p + '-' + Math.random().toString(36).slice(2, 9)
 const cipherOf = a => monthlyCipher(data.value, a.id) // 每月更新的6位密文显示
-function go(p) { if (!['overview','documents','settings'].includes(p)) p = 'overview'; page.value = p; errLine.value = ''; revealed.value = ''; clearTimeout(revealTimer); if (p === 'settings') refreshStatus() } // 离开详情明文立即隐藏；进设置刷新 Touch ID 状态，开关不消失
+function go(p) { if (!['overview','apps','documents','settings'].includes(p)) p = 'overview'; page.value = p; errLine.value = ''; revealed.value = ''; clearTimeout(revealTimer); if (p === 'settings') refreshStatus() } // 离开详情明文立即隐藏；进设置刷新 Touch ID 状态，开关不消失
 function openList(mode = 'all', family = '') { listMode.value = mode
   listDraft.value = { query: '', family }; listApplied.value = { ...listDraft.value }; listPage.value = 1; go('list') }
 function applyListSearch() { listApplied.value = { ...listDraft.value }; listPage.value = 1 }
@@ -133,6 +166,225 @@ async function deleteBasicInfo(item) {
   next.identities = next.identities.filter(i => i.id !== item.id)
   next.bindings = next.bindings.filter(b => b.identityId !== item.id)
   if (await save(next)) dialog.value = null
+}
+
+// ---- 国内 App 资料整理（2027-01-02）：数据页标签 + 持有物专用表单 + App 关联 ----
+function switchDataTab(k) { dataTab.value = k; dataDraft.value = ''; dataApplied.value = '' }
+function applyDataSearch() { dataApplied.value = String(dataDraft.value || '').trim() }
+const DOMESTIC_TYPE_LABELS = { phone: '手机号', wechat: '微信', email: '邮箱', bank: '银行卡', payment: '支付方式' }
+function itemTypeLabel(i) {
+  if (!i) return ''
+  if (isLegacyIdentity(i)) return '基础信息'
+  return DOMESTIC_TYPE_LABELS[i.type] || identityMeta(i.type).label
+}
+function openDataAdd() {
+  if (dataTab.value === 'phone') return openPhoneForm()
+  if (dataTab.value === 'wechat') return openWechatForm()
+  if (dataTab.value === 'email') return openEmailForm()
+  if (dataTab.value === 'bank') return openBankForm()
+  if (dataTab.value === 'payment') return openPaymentForm()
+  return openBasicInfo()
+}
+function openDataEdit(i) {
+  if (i.type === 'phone') return openPhoneForm(i)
+  if (i.type === 'wechat') return isLegacyIdentity(i) ? openBasicInfo(i) : openWechatForm(i)
+  if (i.type === 'email') return openEmailForm(i)
+  if (i.type === 'bank') return openBankForm(i)
+  if (i.type === 'payment') return openPaymentForm(i)
+  return openBasicInfo(i)
+}
+async function deleteIdentityItem(item) {
+  if (!item) return
+  const next = cloneData()
+  next.identities = next.identities.filter(i => i.id !== item.id)
+  next.bindings = (next.bindings || []).filter(b => b.identityId !== item.id)
+  for (const a of next.accounts || []) {
+    if (a.signupPhoneId === item.id) a.signupPhoneId = null
+    if (a.wechatId === item.id) a.wechatId = null
+    if (a.emailId === item.id) a.emailId = null
+    if (Array.isArray(a.paymentIds)) a.paymentIds = a.paymentIds.filter(id => id !== item.id)
+  }
+  for (const i of next.identities) {
+    if (i.type === 'payment') {
+      if (i.bankId === item.id) i.bankId = null
+      if (Array.isArray(i.bankIds)) i.bankIds = i.bankIds.filter(id => id !== item.id)
+    }
+    if (i.type === 'email' && i.sourceId === item.id) { i.sourceType = '独立注册'; i.sourceId = null }
+    if (i.type === 'wechat' && i.phoneId === item.id) i.phoneId = null
+    if (i.type === 'bank') {
+      if (i.reservedPhoneId === item.id) i.reservedPhoneId = null
+      if (i.docId === item.id) i.docId = null
+    }
+  }
+  if (await save(next)) dialog.value = null
+}
+// 新增保存后清搜索，让新记录一定可见；App 新增后跳到最后一页（新记录追加在末尾）
+function afterNewSaved(isApp) {
+  dataDraft.value = ''; dataApplied.value = ''
+  if (!isApp) return
+  appDraft.value = ''; appApplied.value = ''
+  appPage.value = Math.max(1, Math.ceil((data.value.accounts || []).length / 10))
+}
+// 微信
+function openWechatForm(item = null) {
+  const w = item ? normalizeWechat(item) : WECHAT_DEFAULTS
+  dialog.value = { kind: 'wechat-form', error: '', form: { id: item?.id || null, label: item?.label || '',
+    nickname: w.nickname || '', status: w.status, phoneId: w.phoneId || null } }
+}
+async function saveWechatForm() {
+  const d = dialog.value, f = d.form, label = String(f.label || '').trim()
+  if (!label) return d.error = '微信号不能为空'
+  if (label.length > 64) return d.error = '微信号过长（最多64字）'
+  if (!WECHAT_STATUSES.includes(f.status)) return d.error = '状态只能选：' + WECHAT_STATUSES.join(' / ')
+  if (f.phoneId && !data.value.identities.some(i => i.id === f.phoneId && i.type === 'phone')) return d.error = '注册手机号不存在，请重新选择'
+  const next = cloneData()
+  if (next.identities.some(i => i.type === 'wechat' && !isLegacyIdentity(i) && i.id !== f.id && String(i.label || '').trim() === label))
+    return d.error = '这个微信号已经记过了'
+  const fields = { label, nickname: String(f.nickname || '').trim(), status: f.status, phoneId: f.phoneId || null }
+  if (f.id) {
+    const item = next.identities.find(i => i.id === f.id)
+    if (!item) return d.error = '这条微信已不存在'
+    Object.assign(item, fields)
+  } else next.identities.push({ id: uid('id'), type: 'wechat', ...fields, customFields: [], note: '' })
+  if (!await save(next)) return d.error = errLine.value
+  dialog.value = null
+  if (!f.id) afterNewSaved(false)
+}
+// 邮箱
+function openEmailForm(item = null) {
+  const e = item ? normalizeEmail(item) : EMAIL_DEFAULTS
+  dialog.value = { kind: 'email-form', error: '', form: { id: item?.id || null, label: item?.label || '', provider: e.provider || '',
+    sourceType: e.sourceType || '独立注册', sourceId: e.sourceId || null } }
+}
+async function saveEmailForm() {
+  const d = dialog.value, f = d.form, label = String(f.label || '').trim()
+  if (!label) return d.error = '邮箱地址不能为空'
+  if (label.length > 100) return d.error = '邮箱地址过长（最多100字）'
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(label)) return d.error = '邮箱地址格式不正确'
+  if (!EMAIL_SOURCE_TYPES.includes(f.sourceType)) return d.error = '注册来源只能选：' + EMAIL_SOURCE_TYPES.join(' / ')
+  let sourceId = f.sourceId || null
+  if (f.sourceType === '独立注册') sourceId = null
+  else {
+    const want = f.sourceType === '手机号' ? 'phone' : 'wechat'
+    if (!sourceId) return d.error = '请选择注册' + f.sourceType + '，或改为独立注册'
+    const ok = data.value.identities.some(i => i.id === sourceId && i.type === want && !isLegacyIdentity(i))
+    if (!ok) return d.error = f.sourceType + '不存在，请重新选择'
+  }
+  const next = cloneData()
+  if (next.identities.some(i => i.type === 'email' && i.id !== f.id && String(i.label || '').trim().toLowerCase() === label.toLowerCase()))
+    return d.error = '这个邮箱已经记过了'
+  const fields = { label, provider: String(f.provider || '').trim(), sourceType: f.sourceType, sourceId }
+  if (f.id) {
+    const item = next.identities.find(i => i.id === f.id)
+    if (!item) return d.error = '这个邮箱已不存在'
+    Object.assign(item, fields)
+  } else next.identities.push({ id: uid('id'), type: 'email', ...fields, customFields: [], note: '' })
+  if (!await save(next)) return d.error = errLine.value
+  dialog.value = null
+  if (!f.id) afterNewSaved(false)
+}
+// 银行卡
+function openBankForm(item = null) {
+  const b = item ? normalizeBank(item) : BANK_DEFAULTS
+  dialog.value = { kind: 'bank-form', error: '', form: { id: item?.id || null, bank: b.bank || '', branch: b.branch || '',
+    cardType: b.cardType || '储蓄卡', cardNumber: b.cardNumber ? formatCardNumber(b.cardNumber) : '', currency: b.currency || 'CNY',
+    expiryDate: b.expiryDate || '', reservedPhoneId: b.reservedPhoneId || null, docId: b.docId || null,
+    address: b.address || '', phone: b.phone || '' } }
+}
+async function saveBankForm() {
+  const d = dialog.value, f = d.form
+  const bank = String(f.bank || '').trim()
+  if (!bank) return d.error = '银行不能为空'
+  const num = digitsOnly(f.cardNumber)
+  if (!num) return d.error = '卡号不能为空'
+  if (!/^\d{8,23}$/.test(num)) return d.error = '卡号须为 8-23 位数字'
+  const expiryDate = String(f.expiryDate || '').trim()
+  if (expiryDate && !/^\d{4}-\d{2}(-\d{2})?$/.test(expiryDate)) return d.error = '到期时间格式须为 YYYY-MM'
+  if (f.reservedPhoneId && !data.value.identities.some(i => i.id === f.reservedPhoneId && i.type === 'phone')) return d.error = '预留手机号不存在，请重新选择'
+  if (f.docId && !(data.value.documents || []).some(x => x.id === f.docId)) return d.error = '开卡证件不存在，请重新选择'
+  const next = cloneData()
+  if (next.identities.some(i => i.type === 'bank' && i.id !== f.id && digitsOnly(i.cardNumber) === num)) return d.error = '这张卡已经记过了'
+  const fields = { bank, branch: String(f.branch || '').trim(), cardType: f.cardType || '储蓄卡', cardNumber: num, last4: num.slice(-4),
+    currency: String(f.currency || '').trim(), expiryDate, reservedPhoneId: f.reservedPhoneId || null, docId: f.docId || null,
+    address: String(f.address || '').trim(), phone: String(f.phone || '').trim() }
+  if (f.id) {
+    const item = next.identities.find(i => i.id === f.id)
+    if (!item) return d.error = '这张银行卡已不存在'
+    Object.assign(item, fields); item.label = bankLabel({ ...item, ...fields })
+  } else next.identities.push({ id: uid('id'), type: 'bank', ...fields, label: bankLabel(fields), customFields: [], note: '' })
+  if (!await save(next)) return d.error = errLine.value
+  dialog.value = null
+  if (!f.id) afterNewSaved(false)
+}
+// 支付方式（钱包）
+function openPaymentForm(item = null) {
+  const bankIds = item ? paymentBankIds(item).filter(id => data.value.identities.some(i => i.id === id && i.type === 'bank')) : []
+  dialog.value = { kind: 'payment-form', error: '', form: { id: item?.id || null, label: item?.label || '',
+    channel: item ? paymentChannelOf(item) : '微信支付', bankIds, note: item?.note || '' } }
+}
+async function savePaymentForm() {
+  const d = dialog.value, f = d.form, label = String(f.label || '').trim()
+  if (!label) return d.error = '支付方式名称不能为空'
+  if (label.length > 40) return d.error = '名称过长（最多40字）'
+  if (!PAYMENT_CHANNELS.includes(f.channel)) return d.error = '渠道只能选：' + PAYMENT_CHANNELS.join(' / ')
+  const bankIds = [...new Set((f.bankIds || []).filter(id => data.value.identities.some(i => i.id === id && i.type === 'bank')))]
+  const next = cloneData()
+  if (next.identities.some(i => i.type === 'payment' && i.id !== f.id && String(i.label || '').trim() === label))
+    return d.error = '这个支付方式已经记过了'
+  const fields = { label, channel: f.channel, bankIds, bankId: bankIds[0] || null, note: String(f.note || '').trim() }
+  if (f.id) {
+    const item = next.identities.find(i => i.id === f.id)
+    if (!item) return d.error = '这个支付方式已不存在'
+    Object.assign(item, fields)
+  } else next.identities.push({ id: uid('id'), type: 'payment', ...fields, customFields: [] })
+  if (!await save(next)) return d.error = errLine.value
+  dialog.value = null
+  if (!f.id) afterNewSaved(false)
+}
+// App（平台账号）
+function applyAppSearch() { appApplied.value = String(appDraft.value || '').trim(); appPage.value = 1 }
+function openAppForm(acc = null) {
+  const l = acc ? appLinksOf(data.value, acc) : null
+  dialog.value = { kind: 'app-form', error: '', form: { id: acc?.id || null, name: acc?.name || '', company: acc?.family || '',
+    region: acc?.region || '中国大陆', username: acc?.username || '', note: acc?.note || '',
+    signupPhoneId: l?.phone.id || null, wechatId: l?.wechat.id || null, emailId: l?.email.id || null,
+    paymentIds: l ? l.payments.filter(p => p.item).map(p => p.id) : [] } }
+}
+async function saveAppForm() {
+  const d = dialog.value, f = d.form, name = String(f.name || '').trim()
+  if (!name) return d.error = 'App 名称不能为空'
+  if (name.length > 60) return d.error = 'App 名称过长（最多60字）'
+  const company = String(f.company || '').trim() || guessAppCompany(name)
+  if (company.length > 30) return d.error = '平台/公司过长（最多30字）'
+  const region = String(f.region || '').trim()
+  if (region.length > 30) return d.error = '地区过长（最多30字）'
+  const ids = data.value.identities
+  for (const [id, type, msg] of [[f.signupPhoneId, 'phone', '注册手机号不存在，请重新选择'], [f.wechatId, 'wechat', '微信不存在，请重新选择'], [f.emailId, 'email', '邮箱不存在，请重新选择']])
+    if (id && !ids.some(i => i.id === id && i.type === type && !(type === 'wechat' && isLegacyIdentity(i)))) return d.error = msg
+  const paymentIds = [...new Set((f.paymentIds || []).filter(id => ids.some(i => i.id === id)))]
+  const next = cloneData()
+  const fields = { name, username: String(f.username || '').trim(), family: company, region, note: String(f.note || '').trim(),
+    signupPhoneId: f.signupPhoneId || null, wechatId: f.wechatId || null, emailId: f.emailId || null, paymentIds }
+  if (f.id) {
+    const a = next.accounts.find(x => x.id === f.id)
+    if (!a) return d.error = '这个 App 已不存在'
+    Object.assign(a, fields)
+    next.bindings = (next.bindings || []).filter(b => b.accountId !== a.id) // 旧的绑定改为显式字段，避免两套口径
+  } else {
+    next.accounts.push({ id: uid('acc'), name, category: '其他', username: fields.username, note: fields.note, loginMethod: '',
+      dependsOnId: null, family: company, region, customFields: [], createdAt: new Date().toISOString(),
+      signupPhoneId: fields.signupPhoneId, wechatId: fields.wechatId, emailId: fields.emailId, paymentIds: fields.paymentIds })
+  }
+  if (!await save(next)) return d.error = errLine.value
+  dialog.value = null
+  if (!f.id) afterNewSaved(true)
+}
+async function deleteAppItem(acc) {
+  if (!acc) return
+  const next = cloneData()
+  next.accounts = next.accounts.filter(a => a.id !== acc.id)
+  next.bindings = (next.bindings || []).filter(b => b.accountId !== acc.id)
+  if (await save(next)) { dialog.value = null; if (appPage.value > appPageCount.value) appPage.value = appPageCount.value }
 }
 // 启动通道保护+模块隔离：status/data 并行独立加载，任一失败只降级该模块，
 // 首页骨架照常渲染，失败模块红字+重试；绝不因一个 error 整页打不开/一直加载中。
@@ -354,7 +606,7 @@ async function savePhoneForm() {
   }
   if (!await save(next)) return d.error = errLine.value
   dialog.value = null
-  if (!f.id) { idDraft.value = { type: '', query: '' }; idApplied.value = { type: '', query: '' } } // 新增后清搜索看全表；编辑保留当前搜索
+  if (!f.id) { idDraft.value = { type: '', query: '' }; idApplied.value = { type: '', query: '' }; dataDraft.value = ''; dataApplied.value = '' } // 新增后清搜索看全表；编辑保留当前搜索
 }
 // 微信/邮箱等身份资料编辑（显示名+自定义字段）
 function openIdentityForm(identity) {
@@ -563,7 +815,10 @@ async function deleteDocument(doc) {
   const next = cloneData()
   next.documents = next.documents.filter(d => d.id !== doc.id)
   // 手机号的实名证件指向已删证件时清空引用，不留悬空 id
-  for (const i of next.identities) if (i.type === 'phone' && i.docId === doc.id) i.docId = null
+  for (const i of next.identities) {
+    if (i.type === 'phone' && i.docId === doc.id) i.docId = null
+    if (i.type === 'bank' && i.docId === doc.id) i.docId = null
+  }
   if (await save(next)) { dialog.value = null; if (docDetailId.value === doc.id) docDetailId.value = null; await loadDocThumbs() }
 }
 async function showBigPhoto(doc, index) {
@@ -637,6 +892,7 @@ async function checkUpdate() {
     <aside class="side">
       <div v-if="!locked" class="brand"><img class="brand-icon" :src="appIcon" alt="">MyInfo</div>
       <div class="nav" :class="{ on: page === 'overview' }" @click="go('overview')">数据</div>
+      <div class="nav" :class="{ on: page === 'apps' }" @click="go('apps')">App</div>
       <div class="nav" :class="{ on: page === 'documents' }" @click="openDocuments">证件</div>
       <div class="nav" :class="{ on: page === 'settings' }" @click="go('settings')">设置 / 安全</div>
     </aside>
@@ -646,27 +902,55 @@ async function checkUpdate() {
         {{ { status: '状态模块', data: '数据模块', overview: '数据模块', documents: '证件模块', settings: '设置模块' }[name] || name }}加载失败：{{ msg }}
         <button class="btn sm" @click="retryModule(name)">重试</button>
       </div></template>
-      <!-- 数据页极简：列表展示 + 搜索框 + 搜索按钮 + 一个新增基础信息按钮 -->
+      <!-- 数据页：持有物按标签分（手机号/微信/邮箱/银行卡/支付方式/其他），点搜索才筛选 -->
       <section v-if="page === 'overview' && data && st">
-        <div class="list-toolbar identity-toolbar">
-          <input v-model="idDraft.query" class="search" placeholder="搜索号码 / 字段名 / 值…" @keyup.enter="applyIdentitySearch">
-          <button class="btn pri search-btn" @click="applyIdentitySearch">搜索</button>
-          <button class="btn add-btn" @click="openPhoneForm()">＋ 新增手机号</button>
-          <button class="btn add-btn" @click="openBasicInfo()">＋ 新增基础信息</button>
+        <div class="data-tabs">
+          <button v-for="t in dataTabs" :key="t.key" class="data-tab" :class="{ on: dataTab === t.key }" @click="switchDataTab(t.key)">{{ t.label }}<span class="n">{{ t.count }}</span></button>
         </div>
-        <p class="hint">手机号字段：号码、运营商、归属地、套餐、月费、续费日、状态、实名证件（选证件页里的身份证）；其他信息暂用「新增基础信息」。</p>
+        <div class="list-toolbar identity-toolbar">
+          <input v-model="dataDraft" class="search" :placeholder="'搜索' + curTab.label + '（名称 / 字段 / 号码）…'" @keyup.enter="applyDataSearch">
+          <button class="btn pri search-btn" @click="applyDataSearch">搜索</button>
+          <button class="btn add-btn" @click="openDataAdd">＋ {{ addBtnLabel }}</button>
+        </div>
+        <p class="hint">{{ dataTabHint }}</p>
         <div class="table-wrap"><table class="data-table basic-table">
-          <thead><tr><th>基础信息</th><th>字段</th><th>操作</th></tr></thead>
+          <thead><tr><th>名称</th><th>字段</th><th>操作</th></tr></thead>
           <tbody>
-            <tr v-for="i in shownIdentities" :key="i.id" class="identity-card">
-              <td><b>{{ i.label }}</b><span v-if="i.type === 'phone'" class="small phone-type-tag">手机号</span></td>
+            <tr v-for="i in shownTabItems" :key="i.id" class="identity-card">
+              <td><b>{{ i.label }}</b><span class="small phone-type-tag">{{ itemTypeLabel(i) }}</span></td>
               <td><span v-for="[k, v] in identityDetailLines(data, i)" :key="k" class="basic-field"><span class="id-key">{{ k }}</span> {{ v }}</span>
                 <span v-if="!identityDetailLines(data, i).length" class="small">（无字段）</span></td>
-              <td class="basic-actions"><button class="btn sm" @click="i.type === 'phone' ? openPhoneForm(i) : openBasicInfo(i)">编辑</button>
-                <button class="btn sm danger" @click="dialog = { kind: 'delete-basic', item: i }">删除</button></td>
+              <td class="basic-actions"><button class="btn sm" @click="openDataEdit(i)">编辑</button>
+                <button class="btn sm danger" @click="dialog = { kind: 'delete-identity', item: i }">删除</button></td>
             </tr>
-            <tr v-if="!shownIdentities.length"><td colspan="3" class="empty-cell">还没有手机号或基础信息</td></tr>
+            <tr v-if="!shownTabItems.length"><td colspan="3" class="empty-cell">{{ dataApplied ? '没有匹配的' + curTab.label : '还没有' + curTab.label + '，点右上角新增' }}</td></tr>
           </tbody></table></div>
+      </section>
+
+      <!-- App 页：国内常用 App 的账号资料整理（注册手机号 / 微信 / 邮箱 / 支付方式） -->
+      <section v-if="page === 'apps' && data">
+        <div class="list-toolbar app-toolbar">
+          <input v-model="appDraft" class="search" placeholder="搜索 App / 手机号 / 微信 / 邮箱 / 支付方式…" @keyup.enter="applyAppSearch">
+          <button class="btn pri search-btn" @click="applyAppSearch">搜索</button>
+          <button class="btn add-btn" @click="openAppForm()">＋ 新增 App</button>
+        </div>
+        <p class="hint">共 {{ allApps.length }} 个 App<span v-if="appChannelText">；{{ appChannelText }}</span>。每条 App 记录用哪个手机号注册、绑了哪个微信/邮箱、钱包可用哪些支付方式；支付方式在「数据 → 支付方式」维护，可绑多张银行卡。</p>
+        <div class="table-wrap"><table class="data-table app-table">
+          <thead><tr><th>App</th><th>注册手机号</th><th>微信 / 邮箱</th><th>支付方式</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="a in appRows" :key="a.id" class="app-row">
+              <td><b class="app-name">{{ a.name }}</b><span class="small app-sub">{{ companyOf(a) }}<template v-if="a.region"> · {{ a.region }}</template><template v-if="a.username"> · {{ a.username }}</template></span></td>
+              <td class="app-phone">{{ a.links.labels.phone }}</td>
+              <td class="app-wechat-email">{{ a.links.labels.wechatEmail }}</td>
+              <td class="app-payments">{{ a.links.labels.payments }}</td>
+              <td class="basic-actions"><button class="btn sm" @click="openAppForm(a)">编辑</button>
+                <button class="btn sm danger" @click="dialog = { kind: 'delete-app', item: a }">删除</button></td>
+            </tr>
+            <tr v-if="!appRows.length"><td colspan="5" class="empty-cell">{{ appApplied ? '没有匹配的 App' : '还没有 App，点右上角「＋ 新增 App」' }}</td></tr>
+          </tbody></table></div>
+        <div class="pager"><button class="btn page-btn" :disabled="appPage <= 1" @click="appPage--">上一页</button>
+          <span>第 {{ appPage }} / {{ appPageCount }} 页（每页10条，共{{ filteredApps.length }}条）</span>
+          <button class="btn page-btn" :disabled="appPage >= appPageCount" @click="appPage++">下一页</button></div>
       </section>
 
       <!-- 证件页：按类型张数保存照片，只有身份证分正反面，其余按上传顺序编号 -->
@@ -791,7 +1075,7 @@ async function checkUpdate() {
 
     <!-- 隐藏弹框：删除/密码/改密/导入/右键/新身份/日志 -->
     <div v-if="dialog && data" class="overlay" @click.self="dialog = null">
-      <div class="dialog card" :class="{ 'phone-form-dialog': dialog.kind === 'phone-form' }">
+      <div class="dialog card" :class="{ 'phone-form-dialog': String(dialog.kind || '').endsWith('-form') }">
         <template v-if="dialog.kind === 'clear-seed'">
           <p>清空示例数据？只删除带示例标记的假账号、身份、证件和支付工具，你自己录入的真实数据保留。此操作不可恢复。</p>
           <button class="btn" @click="dialog = null">取消</button>
@@ -816,6 +1100,87 @@ async function checkUpdate() {
           <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
           <button class="btn" @click="dialog = null">取消</button>
           <button class="btn pri" @click="savePhoneForm">保存手机号</button>
+        </template>
+        <template v-else-if="dialog.kind === 'wechat-form'">
+          <p><b>{{ dialog.form.id ? '编辑微信' : '新增微信' }}</b></p>
+          <div class="phone-row"><span class="lb">微信号*</span><input v-model="dialog.form.label" class="wechat-label" placeholder="如 wxid_abc 或微信号"></div>
+          <div class="phone-row"><span class="lb">昵称</span><input v-model="dialog.form.nickname" class="wechat-nickname" placeholder="微信昵称"></div>
+          <div class="phone-row"><span class="lb">状态</span><select v-model="dialog.form.status" class="wechat-status"><option v-for="s in WECHAT_STATUSES" :key="s">{{ s }}</option></select></div>
+          <div class="phone-row"><span class="lb">注册手机号</span><select v-model="dialog.form.phoneId" class="wechat-phone"><option :value="null">未关联</option><option v-for="p in allPhones" :key="p.id" :value="p.id">{{ p.label }}</option></select></div>
+          <p class="hint">注册手机号从「数据 → 手机号」里选，可不选；只记录，不在这里做绑定。<span v-if="!allPhones.length">还没有手机号，先去手机号标签录一个。</span></p>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" @click="saveWechatForm">保存微信</button>
+        </template>
+        <template v-else-if="dialog.kind === 'email-form'">
+          <p><b>{{ dialog.form.id ? '编辑邮箱' : '新增邮箱' }}</b></p>
+          <div class="phone-row"><span class="lb">邮箱地址*</span><input v-model="dialog.form.label" class="email-label" placeholder="如 name@qq.com"></div>
+          <div class="phone-row"><span class="lb">服务商</span><input v-model="dialog.form.provider" class="email-provider" list="email-provider-list" placeholder="QQ邮箱 / 163邮箱 / Gmail…"><datalist id="email-provider-list"><option v-for="p in EMAIL_PROVIDERS" :key="p" :value="p"></option></datalist></div>
+          <div class="phone-row"><span class="lb">注册来源</span><select v-model="dialog.form.sourceType" class="email-source" @change="dialog.form.sourceId = null"><option v-for="t in EMAIL_SOURCE_TYPES" :key="t">{{ t }}</option></select></div>
+          <div v-if="dialog.form.sourceType === '手机号'" class="phone-row"><span class="lb">注册手机号</span><select v-model="dialog.form.sourceId" class="email-source-id"><option :value="null">请选择</option><option v-for="p in allPhones" :key="p.id" :value="p.id">{{ p.label }}</option></select></div>
+          <div v-else-if="dialog.form.sourceType === '微信'" class="phone-row"><span class="lb">注册微信</span><select v-model="dialog.form.sourceId" class="email-source-id"><option :value="null">请选择</option><option v-for="w in allWechats" :key="w.id" :value="w.id">{{ w.label }}</option></select></div>
+          <p class="hint">选「独立注册」不依赖手机号/微信，可直接保存；注册来源只存引用。</p>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" @click="saveEmailForm">保存邮箱</button>
+        </template>
+        <template v-else-if="dialog.kind === 'bank-form'">
+          <p><b>{{ dialog.form.id ? '编辑银行卡' : '新增银行卡' }}</b></p>
+          <div class="phone-row"><span class="lb">银行*</span><input v-model="dialog.form.bank" class="bank-name" placeholder="如 招商银行"></div>
+          <div class="phone-row"><span class="lb">支行</span><input v-model="dialog.form.branch" class="bank-branch" placeholder="如 深圳科技园支行"></div>
+          <div class="phone-row"><span class="lb">卡种</span><select v-model="dialog.form.cardType" class="bank-type"><option>储蓄卡</option><option>信用卡</option><option>其他</option></select></div>
+          <div class="phone-row"><span class="lb">完整卡号*</span><input v-model="dialog.form.cardNumber" class="bank-number" placeholder="8-23 位数字，可带空格"></div>
+          <div class="phone-row"><span class="lb">币种</span><input v-model="dialog.form.currency" class="bank-currency" placeholder="CNY"></div>
+          <div class="phone-row"><span class="lb">到期日</span><input v-model="dialog.form.expiryDate" class="bank-expiry" placeholder="YYYY-MM，如 2030-12"></div>
+          <div class="phone-row"><span class="lb">预留手机号</span><select v-model="dialog.form.reservedPhoneId" class="bank-reserved-phone"><option :value="null">未关联</option><option v-for="p in allPhones" :key="p.id" :value="p.id">{{ p.label }}</option></select></div>
+          <div class="phone-row"><span class="lb">开卡证件</span><select v-model="dialog.form.docId" class="bank-doc"><option :value="null">未关联</option><option v-for="d in allDocuments" :key="d.id" :value="d.id">{{ docRefLabel(d) }}</option></select></div>
+          <div class="phone-row"><span class="lb">地址</span><input v-model="dialog.form.address" class="bank-address" placeholder="可选"></div>
+          <div class="phone-row"><span class="lb">电话</span><input v-model="dialog.form.phone" class="bank-phone" placeholder="可选"></div>
+          <p class="hint">完整卡号只存本地加密库，不记 CVV；卡号里的空格横线自动去掉，同一卡号不能重复。</p>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" @click="saveBankForm">保存银行卡</button>
+        </template>
+        <template v-else-if="dialog.kind === 'payment-form'">
+          <p><b>{{ dialog.form.id ? '编辑支付方式' : '新增支付方式' }}</b></p>
+          <div class="phone-row"><span class="lb">名称*</span><input v-model="dialog.form.label" class="pay-label" placeholder="如 微信支付 / 支付宝 / 招行信用卡"></div>
+          <div class="phone-row"><span class="lb">渠道</span><select v-model="dialog.form.channel" class="pay-channel"><option v-for="c in PAYMENT_CHANNELS" :key="c">{{ c }}</option></select></div>
+          <div class="phone-row"><span class="lb">绑定银行卡</span><div class="checks">
+            <label v-for="b in allBanks" :key="b.id" class="check"><input type="checkbox" :value="b.id" v-model="dialog.form.bankIds"> {{ b.label }}<span v-if="b.last4" class="small">（尾号 {{ b.last4 }}）</span></label>
+            <span v-if="!allBanks.length" class="small">还没有银行卡，可先到「数据 → 银行卡」添加</span></div></div>
+          <div class="phone-row"><span class="lb">备注</span><input v-model="dialog.form.note" class="pay-note" placeholder="可选"></div>
+          <p class="hint">微信支付 / 支付宝 / 银行卡 / Apple Pay 是渠道；「绑定银行卡」勾几张，这个钱包就绑几张卡（例如微信支付绑 2 张卡）。</p>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" @click="savePaymentForm">保存支付方式</button>
+        </template>
+        <template v-else-if="dialog.kind === 'app-form'">
+          <p><b>{{ dialog.form.id ? '编辑 App' : '新增 App' }}</b></p>
+          <div class="phone-row"><span class="lb">App 名称*</span><input v-model="dialog.form.name" class="app-form-name" placeholder="如 淘宝 / 美团 / 抖音"></div>
+          <div class="phone-row"><span class="lb">平台/公司</span><input v-model="dialog.form.company" class="app-form-company" list="app-company-list" placeholder="不填按名称自动归类"><datalist id="app-company-list"><option v-for="c in APP_COMPANIES" :key="c" :value="c"></option></datalist></div>
+          <div class="phone-row"><span class="lb">地区</span><input v-model="dialog.form.region" class="app-form-region" list="app-region-list" placeholder="中国大陆"><datalist id="app-region-list"><option v-for="r in APP_REGIONS" :key="r" :value="r"></option></datalist></div>
+          <div class="phone-row"><span class="lb">用户名</span><input v-model="dialog.form.username" class="app-form-username" placeholder="可选"></div>
+          <div class="phone-row"><span class="lb">注册手机号</span><select v-model="dialog.form.signupPhoneId" class="app-form-phone"><option :value="null">未关联</option><option v-for="p in allPhones" :key="p.id" :value="p.id">{{ p.label }}</option></select></div>
+          <div class="phone-row"><span class="lb">绑定微信</span><select v-model="dialog.form.wechatId" class="app-form-wechat"><option :value="null">未关联</option><option v-for="w in allWechats" :key="w.id" :value="w.id">{{ w.label }}</option></select></div>
+          <div class="phone-row"><span class="lb">绑定邮箱</span><select v-model="dialog.form.emailId" class="app-form-email"><option :value="null">未关联</option><option v-for="e in allEmails" :key="e.id" :value="e.id">{{ e.label }}</option></select></div>
+          <div class="phone-row"><span class="lb">支付方式</span><div class="checks">
+            <label v-for="p in allPayments" :key="p.id" class="check"><input type="checkbox" :value="p.id" v-model="dialog.form.paymentIds"> {{ p.label }}<span class="small">（{{ paymentChannelOf(p) }}）</span></label>
+            <span v-if="!allPayments.length" class="small">还没有支付方式，先到「数据 → 支付方式」添加（微信支付 / 支付宝 / 银行卡 / Apple Pay）</span></div></div>
+          <div class="phone-row"><span class="lb">备注</span><input v-model="dialog.form.note" class="app-form-note" placeholder="可选"></div>
+          <p class="hint">注册手机号/微信/邮箱从已录数据里选，只存引用；支付方式可多选（比如同时支持微信支付和支付宝）。</p>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" @click="saveAppForm">保存 App</button>
+        </template>
+        <template v-else-if="dialog.kind === 'delete-identity'">
+          <p>删除{{ itemTypeLabel(dialog.item) }}「{{ dialog.item?.label }}」？引用它的 App / 记录会同步清除引用，此操作不可恢复</p>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn danger" @click="deleteIdentityItem(dialog.item)">确认删除</button>
+        </template>
+        <template v-else-if="dialog.kind === 'delete-app'">
+          <p>删除 App「{{ dialog.item?.name }}」？只删这条 App 记录，不删手机号/微信/银行卡；此操作不可恢复</p>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn danger" @click="deleteAppItem(dialog.item)">确认删除</button>
         </template>
         <template v-else-if="dialog.kind === 'basic-info'">
           <p><b>{{ dialog.id ? '编辑基础信息' : '新增基础信息' }}</b></p>
@@ -1045,4 +1410,17 @@ table.data-table tbody tr:hover { background:var(--bg); }
 .phone-row .two { display: flex; gap: 8px; flex: 1; min-width: 0; }
 .phone-type-tag { display: block; white-space: nowrap; }
 .lock-title { font-size: var(--fs-title); font-weight: 700; color: var(--text); margin: 6px 0; }
+
+/* 国内 App 资料整理：数据页类型标签、勾选列表 */
+.data-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.data-tab { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 7px 14px; font-size: var(--fs-small); font-weight: 600; cursor: pointer; }
+.data-tab.on { background: var(--primary); border-color: var(--primary); color: var(--surface); }
+.data-tab .n { margin-left: 6px; opacity: .75; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 14px; flex: 1; min-width: 0; align-items: center; }
+.checks .check { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: var(--fs-small); font-weight: 400; }
+.checks .check input { display: inline-block; width: auto; min-width: 0; margin: 0; }
+.app-sub { display: block; }
+.app-table td { vertical-align: top; }
+.phone-form-dialog { width: min(680px, 94vw); }
+
 </style>

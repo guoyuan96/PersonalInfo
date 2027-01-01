@@ -208,7 +208,7 @@ test('第1步 手机号：号码/运营商/归属地/套餐/月费/续费日/状
   const op = normalizePhone(oldP); assert.equal(op.status, '在用'); assert.equal(op.docId, null) // 旧数据不丢、缺省补齐
   const fs = await import('node:fs')
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  for (const m of ['phone-form', 'openPhoneForm', 'savePhoneForm', '＋ 新增手机号', '保存手机号', '实名证件', '归属地', '续费日', 'PHONE_STATUSES', 'docRefLabel'])
+  for (const m of ['phone-form', 'openPhoneForm', 'savePhoneForm', 'addBtnLabel', 'data-tabs', '保存手机号', '实名证件', '归属地', '续费日', 'PHONE_STATUSES', 'docRefLabel'])
     assert.ok(app.includes(m), m)
 })
 
@@ -549,7 +549,7 @@ test('数据页只留身份：类型切换筛选、身份全部信息展开', ()
   assert.ok(!Object.values(pl).some(v => /Google|Facebook/.test(v)))
   const bank = d.identities.find(i => i.type === 'bank' && i.bank === '汇丰银行')
   const bl = Object.fromEntries(identityDetailLines(d, bank))
-  assert.equal(bl['卡号'], '4111 1111 1111 1111'); assert.ok(bl['开户行支行'] && !bl['联行号'] && !bl['地址'])
+  assert.equal(bl['卡号'], '4111 1111 1111 1111'); assert.ok(bl['开户行支行'] && !bl['联行号'] && bl['地址'] === '示例地址')
   const pay = d.identities.find(i => i.type === 'payment')
   assert.ok(identityDetailLines(d, pay).length >= 3)
 })
@@ -637,7 +637,7 @@ test('支付方式与自定义字段可搜索持久化字段', () => {
   assert.ok(filterAccounts(d, { query: '会员等级' }).some(a => a.id === 'jd')) // 自定义字段名可搜
 })
 
-test('极简三页：只保留数据/证件/设置，数据页列表+搜索+一个新增按钮', async () => {
+test('页面结构：数据（手机号/微信/邮箱/银行卡/支付方式/其他标签）+ App + 证件 + 设置', async () => {
   const { searchBasicInfo } = await import('../src/logic.js')
   const fs = await import('node:fs')
   const d = vault.emptyData()
@@ -650,11 +650,13 @@ test('极简三页：只保留数据/证件/设置，数据页列表+搜索+一�
   assert.equal(searchBasicInfo(d, '139').length, 1)
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
   const navs = [...app.matchAll(/class="nav"[^>]*>([^<]+)<\/div>/g)].map(m => m[1].trim())
-  assert.deepEqual(navs, ['数据', '证件', '设置 / 安全']) // 只有三页
-  for (const gone of ['账号列表</div>', '银行卡</div>', '钱包 / 支付</div>', 'identity-type-select', '＋ 新增账号', '＋ 新增银行卡', '＋ 新增支付工具', '<b class="t">分类</b>'])
+  assert.deepEqual(navs, ['数据', 'App', '证件', '设置 / 安全'])
+  for (const m of ['data-tabs', 'openDataAdd', 'openWechatForm', 'openEmailForm', 'openBankForm', 'openPaymentForm',
+    'openAppForm', 'saveAppForm', 'app-table', 'deleteIdentityItem', 'deleteAppItem',
+    'wechat-form', 'email-form', 'bank-form', 'payment-form', 'app-form', 'basic-info', 'openBasicInfo'])
+    assert.ok(app.includes(m), m)
+  for (const gone of ['账号列表</div>', '钱包 / 支付</div>', 'identity-type-select', '＋ 新增账号', '<b class="t">分类</b>'])
     assert.ok(!app.includes(gone), gone)
-  assert.equal((app.match(/＋ 新增基础信息/g) || []).length, 1) // 数据页只一个新增按钮
-  assert.ok(app.includes('applyIdentitySearch') && app.includes('basic-table'))
 })
 
 test('基础信息动态字段：自己填字段名和值，持久化后下次自动带出', async () => {
@@ -702,4 +704,86 @@ test('解锁页：锁定模糊遮罩、自动指纹、取消不计数、不匹�
   assert.ok(!app.includes('brand-big'), '锁定页品牌样式未删')
   assert.ok(app.includes('<div v-if="!locked" class="brand"><img class="brand-icon" :src="appIcon" alt="">MyInfo</div>'), '侧栏品牌锁定未隐藏')
   assert.ok(app.includes("import appIcon from './assets/icon.png'"), '应用内图标未与桌面同图')
+})
+
+test('国内 App 整理：微信/邮箱/银行卡/支付方式字段与引用，支付方式绑多张银行卡', async () => {
+  const L = await import('../src/logic.js')
+  const d = vault.emptyData()
+  d.documents.push({ id: 'doc-seed-1', docType: '身份证', holderName: '郭元', docNumber: '110101199001011234', photoCount: 2, photos: [null, null], customFields: [] })
+  d.identities.push({ id: 'p1', type: 'phone', label: '13800138000', customFields: [], status: '在用' })
+  d.identities.push({ id: 'wx1', type: 'wechat', label: 'wx_guoyuan', nickname: '元宝', status: '在用', phoneId: 'p1', customFields: [] })
+  d.identities.push({ id: 'e1', type: 'email', label: 'me@qq.com', provider: 'QQ邮箱', sourceType: '手机号', sourceId: 'p1', customFields: [] })
+  d.identities.push({ id: 'b1', type: 'bank', label: '招商银行 · 深圳科技园支行', bank: '招商银行', branch: '深圳科技园支行', cardType: '储蓄卡', cardNumber: '6214830012345678', last4: '5678', currency: 'CNY', expiryDate: '2030-12', reservedPhoneId: 'p1', docId: 'doc-seed-1', customFields: [] })
+  d.identities.push({ id: 'b2', type: 'bank', label: '工商银行', bank: '工商银行', branch: '', cardType: '信用卡', cardNumber: '6222020012345678', last4: '5678', customFields: [] })
+  d.identities.push({ id: 'pay1', type: 'payment', label: '微信支付', channel: '微信支付', bankIds: ['b1', 'b2'], bankId: 'b1', note: '', customFields: [] })
+  d.identities.push({ id: 'pay2', type: 'payment', label: '支付宝', channel: '支付宝', bankIds: ['b1'], bankId: 'b1', note: '', customFields: [] })
+  const wl = Object.fromEntries(L.identityDetailLines(d, d.identities[1]))
+  assert.equal(wl['昵称'], '元宝'); assert.equal(wl['状态'], '在用'); assert.equal(wl['注册手机号'], '13800138000')
+  const el = Object.fromEntries(L.identityDetailLines(d, d.identities[2]))
+  assert.equal(el['服务商'], 'QQ邮箱'); assert.equal(el['注册来源'], '手机号 · 13800138000')
+  const bl = Object.fromEntries(L.identityDetailLines(d, d.identities[3]))
+  assert.equal(bl['预留手机号'], '13800138000'); assert.ok(bl['开卡证件'].includes('身份证')); assert.equal(bl['卡号'], '6214 8300 1234 5678')
+  const pl = Object.fromEntries(L.identityDetailLines(d, d.identities[5]))
+  assert.equal(pl['渠道'], '微信支付'); assert.ok(pl['绑定银行卡'].startsWith('2 张：')); assert.ok(pl['绑定银行卡'].includes('招商银行'))
+  assert.deepEqual(L.paymentChannelCounts(d).map(x => [x.name, x.count]), [['微信支付', 1], ['支付宝', 1]])
+  // 旧版基础信息（wechat 类型 + 自定义字段）归到「其他」，不混进微信
+  d.identities.push({ id: 'old1', type: 'wechat', label: '旧基础信息', customFields: [{ name: '社保号', value: 'SB-1' }] })
+  const tabs = Object.fromEntries(L.dataTabsOf(d).map(t => [t.key, t.count]))
+  assert.equal(tabs.wechat, 1); assert.equal(tabs.other, 1)
+  assert.equal(L.filterDataTab(d, 'wechat', '').length, 1)
+  assert.equal(L.filterDataTab(d, 'other', '社保号').length, 1)
+  assert.ok(L.filterDataTab(d, 'payment', '招商银行')[0].id === 'pay1') // 按绑定银行卡名搜支付方式
+  assert.deepEqual(vault.validateData(d), []) // 主进程现有校验接受全部新字段，不用重新打包
+})
+
+test('国内 App 整理：App 记录注册手机号/微信/邮箱/支付方式，提问能查、旧种子兼容、删引用清空', async () => {
+  const L = await import('../src/logic.js')
+  const d = vault.emptyData()
+  d.identities.push(
+    { id: 'p1', type: 'phone', label: '13800138000', customFields: [] },
+    { id: 'wx1', type: 'wechat', label: 'wx_guoyuan', nickname: '元宝', status: '在用', phoneId: 'p1', customFields: [] },
+    { id: 'e1', type: 'email', label: 'me@qq.com', provider: 'QQ邮箱', sourceType: '独立注册', sourceId: null, customFields: [] },
+    { id: 'b1', type: 'bank', label: '招商银行', bank: '招商银行', cardNumber: '6214830012345678', last4: '5678', customFields: [] },
+    { id: 'b2', type: 'bank', label: '工商银行', bank: '工商银行', cardNumber: '6222020012345678', last4: '5678', customFields: [] },
+    { id: 'pay1', type: 'payment', label: '微信支付', channel: '微信支付', bankIds: ['b1', 'b2'], customFields: [] },
+    { id: 'pay2', type: 'payment', label: '支付宝', channel: '支付宝', bankIds: ['b1'], customFields: [] })
+  d.accounts.push(
+    { id: 'a1', name: '美团', category: '其他', family: '美团', region: '中国大陆', username: 'gy', signupPhoneId: 'p1', wechatId: 'wx1', emailId: null, paymentIds: ['pay1', 'pay2'], customFields: [] },
+    { id: 'a2', name: '淘宝', category: '其他', family: '阿里', region: '中国大陆', username: '', signupPhoneId: 'p1', wechatId: null, emailId: 'e1', paymentIds: ['pay2'], customFields: [] },
+    { id: 'a3', name: '京东', category: '其他', family: '京东', region: '中国大陆', username: '', signupPhoneId: null, wechatId: null, emailId: 'e1', paymentIds: ['pay1'], customFields: [] })
+  const l1 = L.appLinksOf(d, d.accounts[0])
+  assert.equal(l1.labels.phone, '13800138000'); assert.equal(l1.labels.wechatEmail, 'wx_guoyuan'); assert.equal(l1.labels.payments, '微信支付、支付宝')
+  assert.deepEqual(L.appChannelStats(d).map(x => [x.name, x.count]), [['微信支付', 2], ['支付宝', 2]])
+  assert.equal(L.appChannelSummary(d), '微信支付 2 个 · 支付宝 2 个')
+  assert.equal(L.filterApps(d, '美团').length, 1)
+  assert.equal(L.filterApps(d, '13800138000').length, 2) // 按手机号查哪些 App 用它注册
+  assert.equal(L.filterApps(d, 'me@qq.com').length, 2)
+  assert.equal(L.filterApps(d, '支付宝').length, 2)
+  assert.deepEqual(vault.validateData(d), [])
+  // 引用被删后显示「已删除」/ 清空后显示 —
+  const gone = JSON.parse(JSON.stringify(d)); gone.identities = gone.identities.filter(i => i.id !== 'p1')
+  assert.equal(L.appLinksOf(gone, gone.accounts[0]).labels.phone, '手机号已删除')
+  // 旧种子（bindings）兼容：种子 App 仍能解析出手机号与支付方式
+  const seed = vault.seedData()
+  const chat = seed.accounts.find(a => a.name === 'ChatGPT')
+  const links = L.appLinksOf(seed, chat)
+  assert.ok(links.labels.phone.length > 2 && links.labels.payments.length > 2)
+  assert.ok(L.filterApps(seed, 'ChatGPT').some(a => a.id === chat.id))
+  // 显式字段优先于旧 bindings；空值就是空，不回退旧绑定
+  chat.signupPhoneId = null; chat.paymentIds = []
+  assert.equal(L.appLinksOf(seed, chat).labels.phone, '—'); assert.equal(L.appLinksOf(seed, chat).labels.payments, '—')
+})
+
+test('国内 App 整理：App 字段落盘校验与旧数据迁移不破坏', async () => {
+  const L = await import('../src/logic.js')
+  const d = vault.seedData()
+  const m = vault.migrateData(JSON.parse(JSON.stringify(d)))
+  assert.deepEqual(vault.validateData(m), [])
+  // 新建的 App 走显式字段，主进程 validateData 接受；账号分类保持合法
+  const next = JSON.parse(JSON.stringify(vault.emptyData()))
+  next.identities.push({ id: 'p1', type: 'phone', label: '13800138000', customFields: [] })
+  next.accounts.push({ id: 'acc-1', name: '美团', category: '其他', family: '美团', region: '中国大陆', username: '', note: '',
+    loginMethod: '', dependsOnId: null, customFields: [], signupPhoneId: 'p1', wechatId: null, emailId: null, paymentIds: [] })
+  assert.deepEqual(vault.validateData(next), [])
+  assert.equal(L.guessAppCompany('美团外卖'), '美团'); assert.equal(L.guessAppCompany('哔哩哔哩'), '哔哩哔哩'); assert.equal(L.guessAppCompany('某某新App'), '其他')
 })

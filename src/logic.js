@@ -314,6 +314,8 @@ export function normalizeBank(i) {
   const b = { ...BANK_DEFAULTS, ...i }
   b.cardNumber = digitsOnly(b.cardNumber)
   if (b.cardNumber) b.last4 = b.cardNumber.slice(-4)
+  b.reservedPhoneId = b.reservedPhoneId || null
+  b.docId = b.docId || null
   b.label = bankLabel(b)
   return b
 }
@@ -523,16 +525,33 @@ export function identityDetailLines(data, i) {
     add('状态', p.status)
     const doc = p.docId ? (data?.documents || []).find(x => x.id === p.docId) : null
     add('实名证件', p.docId ? (doc ? docRefLabel(doc) : '证件已删除') : docRefLabel(null))
+  } else if (i.type === 'wechat') {
+    if (!isLegacyIdentity(i)) {
+      const w = normalizeWechat(i)
+      add('昵称', w.nickname); add('状态', w.status)
+      add('注册手机号', refLabel(data, w.phoneId, 'phone'))
+    }
+  } else if (i.type === 'email') {
+    const e = normalizeEmail(i)
+    add('服务商', e.provider)
+    const sourceLabel = e.sourceType === '手机号' || e.sourceType === '微信'
+      ? e.sourceType + ' · ' + (refLabel(data, e.sourceId, e.sourceType === '手机号' ? 'phone' : 'wechat') || '未选择') : '独立注册'
+    add('注册来源', sourceLabel)
   } else if (i.type === 'bank') {
     const b = normalizeBank(i)
     add('银行', b.bank); add('开户行支行', b.branch); add('卡种', b.cardType)
     add('卡号', b.cardNumber ? formatCardNumber(b.cardNumber) : '')
     add('币种', b.currency); add('到期时间', b.expiryDate)
+    add('预留手机号', refLabel(data, b.reservedPhoneId, 'phone'))
+    const doc = b.docId ? (data?.documents || []).find(x => x.id === b.docId) : null
+    add('开卡证件', b.docId ? (doc ? docRefLabel(doc) : '证件已删除') : '')
+    add('地址', b.address); add('电话', b.phone)
   } else if (i.type === 'payment') {
-    add('类型', i.payType); add('国家/地区', i.region); add('币种', i.currency)
-    add('尾号', i.tail ? '····' + i.tail : ''); add('平台', i.platform)
-    const chain = data ? paymentChain(data, i.id) : null
-    if (chain?.bank) add('出钱银行卡', bankLabel(chain.bank))
+    add('渠道', paymentChannelOf(i))
+    const banks = paymentBankIds(i).map(id => {
+      const b = (data?.identities || []).find(x => x.id === id && x.type === 'bank')
+      return b ? bankLabel(b) : '银行卡已删除' })
+    add('绑定银行卡', banks.length ? banks.length + ' 张：' + banks.join('、') : '未绑定银行卡')
   }
   add('备注', i.note)
   for (const f of normalizeCustomFields(i.customFields)) add(f.name, f.value)
@@ -642,3 +661,138 @@ export function unlockMode({ hasVault = true, touchEnabled = false, touchOk = fa
 // 只有 mismatch（指纹不匹配）计数；cancelled/lockout/unknown/条目问题都不计数
 export const nextTouchFailures = (n, code) =>
   code === 'mismatch' ? Math.min(TOUCH_MAX_FAILURES, Math.max(0, Number(n) || 0) + 1) : Math.max(0, Number(n) || 0)
+
+
+// ---- 国内常用 App 资料整理（2027-01-02）----
+// 以「我」为根：手机号/微信/邮箱/银行卡/支付方式是持有物，App 是平台账号。
+// 每条 App 记录：用哪个手机号注册、绑了哪个微信/邮箱、钱包支持哪些支付方式
+// （微信支付/支付宝/银行卡/Apple Pay）；银行卡可挂在多个支付方式（钱包）下。国外先不做。
+export const WECHAT_STATUSES = ['在用', '停用', '已注销']
+export const WECHAT_DEFAULTS = { nickname: '', status: '在用', phoneId: null }
+export function normalizeWechat(i) {
+  const w = { ...WECHAT_DEFAULTS, ...(i || {}) }
+  return { ...w, nickname: String(w.nickname || ''), status: WECHAT_STATUSES.includes(w.status) ? w.status : WECHAT_STATUSES[0],
+    phoneId: w.phoneId || null }
+}
+// 旧「基础信息」复用 wechat 类型存放（有自定义字段、没有微信专用字段），与真微信区分开，数据不丢
+export function isLegacyIdentity(i) {
+  return !!i && i.type === 'wechat' && !('nickname' in i) && !('phoneId' in i) && normalizeCustomFields(i.customFields).length > 0
+}
+export const EMAIL_PROVIDERS = ['QQ邮箱', '163邮箱', '126邮箱', 'Gmail', 'Outlook', 'iCloud', '新浪邮箱', '其他']
+export const EMAIL_SOURCE_TYPES = ['独立注册', '手机号', '微信']
+export const EMAIL_DEFAULTS = { provider: '', sourceType: '独立注册', sourceId: null }
+export function normalizeEmail(i) {
+  const e = { ...EMAIL_DEFAULTS, ...(i || {}) }
+  return { ...e, provider: String(e.provider || ''), label: e.label || '',
+    sourceType: EMAIL_SOURCE_TYPES.includes(e.sourceType) ? e.sourceType : '独立注册', sourceId: e.sourceId || null }
+}
+export const PAYMENT_CHANNELS = ['微信支付', '支付宝', '银行卡', 'Apple Pay', '其他']
+export function paymentChannelOf(i) {
+  if (!i) return ''
+  if (PAYMENT_CHANNELS.includes(i.channel)) return i.channel
+  const text = [i.channel, i.label, i.platform, i.payType].filter(Boolean).join(' ')
+  if (/微信/.test(text)) return '微信支付'
+  if (/支付宝/.test(text)) return '支付宝'
+  if (/apple\s*pay/i.test(text)) return 'Apple Pay'
+  if (/银行|储蓄卡|信用卡|银联|云闪付/.test(text)) return '银行卡'
+  return '其他'
+}
+export function paymentBankIds(i) {
+  if (!i) return []
+  if (Array.isArray(i.bankIds)) return [...new Set(i.bankIds.filter(Boolean))]
+  return i.bankId ? [i.bankId] : []
+}
+export function paymentChannelCounts(data) {
+  const pays = (data?.identities || []).filter(i => i.type === 'payment')
+  return PAYMENT_CHANNELS.map(name => ({ name, count: pays.filter(p => paymentChannelOf(p) === name).length })).filter(x => x.count > 0)
+}
+// 引用显示：空→''；存在→显示名；被删→「××已删除」
+const REF_MISSING = { phone: '手机号已删除', wechat: '微信已删除', email: '邮箱已删除', bank: '银行卡已删除', payment: '支付方式已删除' }
+export function refLabel(data, id, type) {
+  if (!id) return ''
+  const it = (data?.identities || []).find(i => i.id === id)
+  if (!it || (type && it.type !== type)) return REF_MISSING[type] || '已删除'
+  return it.label || ''
+}
+export const APP_REGIONS = ['中国大陆', '中国香港', '中国澳门', '中国台湾', '其他']
+export const APP_COMPANIES = ['腾讯', '阿里', '字节', '百度', '网易', '京东', '美团', '拼多多', '小红书', '滴滴', '携程', '哔哩哔哩', '微博', '快手', '华为', '小米', '其他']
+const APP_COMPANY_GUESS = [
+  [/微信|wechat|qq(?!邮箱)|腾讯视频|qq音乐|王者|元宝/i, '腾讯'],
+  [/淘宝|天猫|支付宝|闲鱼|钉钉|飞猪|优酷|高德|盒马|菜鸟/i, '阿里'],
+  [/抖音|头条|西瓜|飞书|懂车帝|番茄/i, '字节'],
+  [/百度|网盘|贴吧/i, '百度'], [/网易|云音乐|有道/i, '网易'], [/京东|白条/i, '京东'],
+  [/美团|大众点评/i, '美团'], [/拼多多/i, '拼多多'], [/小红书/i, '小红书'], [/滴滴/i, '滴滴'],
+  [/携程|去哪儿|同程/i, '携程'], [/哔哩哔哩|bilibili|b站/i, '哔哩哔哩'], [/微博/i, '微博'], [/快手/i, '快手'],
+]
+export function guessAppCompany(name) {
+  for (const [re, c] of APP_COMPANY_GUESS) if (re.test(String(name || ''))) return c
+  return '其他'
+}
+// App 的关联解析：新数据读 account 上的显式字段；旧数据（种子）回退读 bindings，不丢旧关系
+export function appLinksOf(data, a) {
+  const findId = id => (data?.identities || []).find(i => i.id === id) || null
+  const bindingItems = type => (data?.bindings || []).filter(b => b.accountId === a?.id)
+    .map(b => findId(b.identityId)).filter(i => i && i.type === type)
+  const pick = (field, type) => {
+    if (a && field in a) {
+      const it = a[field] ? findId(a[field]) : null
+      return { id: it ? it.id : null, item: it, missing: !!a[field] && !it, text: it ? (it.label || '') : '' }
+    }
+    const it = bindingItems(type)[0] || null
+    return { id: it ? it.id : null, item: it, missing: false, text: it ? (it.label || '') : '' }
+  }
+  const phone = pick('signupPhoneId', 'phone'), wechat = pick('wechatId', 'wechat'), email = pick('emailId', 'email')
+  let payIds
+  if (a && Array.isArray(a.paymentIds)) payIds = a.paymentIds.filter(Boolean)
+  else payIds = (data?.bindings || []).filter(b => b.accountId === a?.id).map(b => findId(b.identityId))
+    .filter(i => i && (i.type === 'payment' || i.type === 'bank')).map(i => i.id)
+  const payItems = payIds.map(id => { const it = findId(id)
+    return { id, item: it, label: it ? (it.label || '') : '支付方式已删除' } })
+  const payText = payItems.map(p => p.item ? (p.item.type === 'bank' ? '银行卡 · ' + p.label : p.label) : '支付方式已删除')
+  return { phone, wechat, email, payments: payItems,
+    labels: { phone: phone.text || (phone.missing ? '手机号已删除' : '—'),
+      wechat: wechat.text || '—', email: email.text || '—',
+      wechatEmail: [wechat.text, email.text].filter(Boolean).join(' / ') || '—',
+      payments: payItems.length ? payText.join('、') : '—' } }
+}
+export function filterApps(data, query = '') {
+  const q = String(query || '').trim().toLowerCase()
+  const list = data?.accounts || []
+  if (!q) return list
+  return list.filter(a => {
+    const l = appLinksOf(data, a)
+    return [a.name, a.username, a.note, companyOf(a), a.region, a.loginMethod, customFieldText(a),
+      l.phone.text, l.wechat.text, l.email.text, ...l.payments.map(p => p.label)]
+      .filter(Boolean).join(' ').toLowerCase().includes(q)
+  })
+}
+export function appChannelStats(data) {
+  return PAYMENT_CHANNELS.map(name => ({ name, count: (data?.accounts || []).filter(a => {
+    const l = appLinksOf(data, a)
+    return l.payments.some(p => p.item && (p.item.type === 'bank' ? name === '银行卡' : paymentChannelOf(p.item) === name))
+  }).length })).filter(x => x.count > 0)
+}
+export function appChannelSummary(data) {
+  return appChannelStats(data).map(x => x.name + ' ' + x.count + ' 个').join(' · ')
+}
+// 数据页标签：手机号/微信/邮箱/银行卡/支付方式/其他（旧基础信息）
+export const DATA_TAB_DEFS = [
+  { key: 'phone', label: '手机号' }, { key: 'wechat', label: '微信' }, { key: 'email', label: '邮箱' },
+  { key: 'bank', label: '银行卡' }, { key: 'payment', label: '支付方式' }, { key: 'other', label: '其他' },
+]
+export function dataTabsOf(data) {
+  const ids = data?.identities || []
+  const inOther = i => !['phone', 'wechat', 'email', 'bank', 'payment'].includes(i.type) || isLegacyIdentity(i)
+  return DATA_TAB_DEFS.map(t => ({ ...t, count: t.key === 'other'
+    ? ids.filter(inOther).length
+    : ids.filter(i => i.type === t.key && !(t.key === 'wechat' && isLegacyIdentity(i))).length }))
+}
+export function filterDataTab(data, key, query = '') {
+  const q = String(query || '').trim().toLowerCase()
+  const inTab = i => key === 'other'
+    ? (!['phone', 'wechat', 'email', 'bank', 'payment'].includes(i.type) || isLegacyIdentity(i))
+    : i.type === key && !(key === 'wechat' && isLegacyIdentity(i))
+  return (data?.identities || []).filter(i => inTab(i) && (!q ||
+    [i.label, ...identityDetailLines(data, i).flat(), ...(i.customFields || []).flatMap(f => [f.name, f.value])]
+      .filter(Boolean).join(' ').toLowerCase().includes(q)))
+}

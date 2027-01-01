@@ -76,6 +76,12 @@ app.whenReady().then(async () => {
   const clickText = t => win.webContents.executeJavaScript(
     `(()=>{const els=[...document.querySelectorAll('button,.nav,.link,.chip,.card,tr,td')];const el=els.find(e=>e.innerText&&e.innerText.trim().startsWith(${JSON.stringify(t)}));if(!el)return false;el.click();return true})()`)
   const problems = []
+  const SHOTS = process.env.SHOTS_DIR || ROOT
+  const shot = async (name) => { try { win.webContents.invalidate(); await sleep(350)
+    await win.webContents.capturePage(); await sleep(150)
+    const img = await win.webContents.capturePage()
+    fs.writeFileSync(path.join(SHOTS, process.env.SHOTS_DIR ? name : 'screenshot-' + name), img.toPNG()) }
+    catch (e) { console.log('[render-check] 截图失败 ' + name + ' ' + e.message) } }
   // 原型89/90：窗口应被 renderer 放大（>980），.main 横竖滚动条常显占位>=10px
   const winSize = win.getSize()
   const sb = await win.webContents.executeJavaScript(`(()=>{const m=document.querySelector('.main');if(!m)return null;const cs=getComputedStyle(m);return {ox:cs.overflowX,oy:cs.overflowY,vw:m.offsetWidth-m.clientWidth,hh:m.offsetHeight-m.clientHeight}})()`)
@@ -111,14 +117,12 @@ app.whenReady().then(async () => {
   await typeSearch(''); await clickSearch(); await sleep(400)
   if (await rows() !== beforeRows) problems.push('清空搜索后未恢复列表')
   win.setSize(1280, 860); await sleep(800)
-  try { const img = await win.webContents.capturePage()
-    fs.writeFileSync(path.join(ROOT, 'screenshot-overview.png'), img.toPNG())
-    fs.writeFileSync(path.join(ROOT, 'screenshot-overview-1280.png'), img.toPNG()) } catch (e) { problems.push('数据页截图失败 ' + e.message) }
+  await shot('01-数据页-初始.png')
   // 新增基础信息：自定义字段弹框，自己填字段名和值，可加多个；保存后列表出现，下次打开自动带出已学字段
   await win.webContents.executeJavaScript("[...document.querySelectorAll('.identity-toolbar button')].find(b=>b.innerText.includes('新增基础信息'))?.click()"); await sleep(400); body = await text()
   for (const m of ['新增基础信息', '＋ 新增字段', '保存']) if (!body.includes(m)) problems.push('新增弹框缺「' + m + '」')
   if (!await win.webContents.executeJavaScript("[...document.querySelectorAll('.basic-field-row input')].some(i=>i.placeholder.includes('字段名'))")) problems.push('新增弹框缺字段名输入框')
-  try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, 'screenshot-simple-add.png'), img.toPNG()) } catch (e) { problems.push('弹框截图失败 ' + e.message) }
+  await shot('02-基础信息弹框.png')
   await win.webContents.executeJavaScript(`(()=>{const rows=document.querySelectorAll('.basic-field-row input');
     const set=(el,v)=>{el.focus();document.execCommand('selectAll',false,null);document.execCommand('insertText',false,v)};
     set(rows[0],'社保号'); set(rows[1],'SB-12345')})()`)
@@ -156,27 +160,34 @@ app.whenReady().then(async () => {
   const pf = await win.webContents.executeJavaScript("({label:!!document.querySelector('.phone-label'),carrier:document.querySelector('.phone-carrier')?.options.length,prov:!!document.querySelector('.phone-province'),city:!!document.querySelector('.phone-city'),plan:!!document.querySelector('.phone-plan'),fee:!!document.querySelector('.phone-fee'),renew:!!document.querySelector('.phone-renew'),status:document.querySelector('.phone-status')?.options.length,doc:document.querySelector('.phone-doc')?.options.length})")
   console.log('[render-check] phone-form', JSON.stringify(pf))
   if (!pf.label || pf.carrier !== 6 || !pf.prov || !pf.city || !pf.plan || !pf.fee || !pf.renew || pf.status !== 4 || !(pf.doc >= 2)) problems.push('手机号表单字段/选项不对 ' + JSON.stringify(pf))
-  try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, 'screenshot-phone-form.png'), img.toPNG()) } catch (e) { problems.push('手机号弹框截图失败 ' + e.message) }
+  await shot('03-新增手机号-空表单.png')
   const setV = (sel, v) => win.webContents.executeJavaScript(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});const proto=el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;if(setter)setter.call(el,${JSON.stringify(v)});else el.value=${JSON.stringify(v)};el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))})()`)
   await setV('.phone-label', '13700137000'); await setV('.phone-carrier', '联通')
   await setV('.phone-province', '浙江'); await setV('.phone-city', '杭州'); await setV('.phone-plan', '5G冰激凌')
   await setV('.phone-fee', '79'); await setV('.phone-renew', '2027-03-01')
   await win.webContents.executeJavaScript("(()=>{const el=document.querySelector('.phone-doc');const o=[...el.options].find(x=>x.textContent.includes('身份证'));if(o){const setter=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value')?.set;if(setter)setter.call(el,o.value);else el.value=o.value;el.dispatchEvent(new Event('change',{bubbles:true}))}})()")
+  await sleep(200); await shot('04-新增手机号-已填写.png')
   await win.webContents.executeJavaScript("[...document.querySelectorAll('.dialog button')].find(b=>b.innerText.trim()==='保存手机号')?.click()"); await sleep(700); body = await text()
   for (const m of ['13700137000', '联通', '浙江 杭州', '5G冰激凌', '79 元/月', '2027-03-01', '在用', '身份证'])
     if (!body.includes(m)) problems.push('保存手机号后列表缺「' + m + '」')
+  await win.webContents.executeJavaScript("[...document.querySelectorAll('.basic-table tbody tr')].find(r=>r.innerText.includes('13700137000'))?.scrollIntoView({block:'center'})")
+  await shot('05-保存后-列表显示.png')
   await typeSearch('13700137000'); await clickSearch(); await sleep(400)
   if (await rows() !== 1) problems.push('按手机号码搜索不对')
+  await shot('06-搜索号码.png')
   await win.webContents.executeJavaScript("[...document.querySelectorAll('.basic-table button')].find(b=>b.innerText.trim()==='编辑')?.click()"); await sleep(400); body = await text()
   if (!body.includes('编辑手机号')) problems.push('点手机号编辑未打开手机号弹框')
   const pre = await win.webContents.executeJavaScript("({label:document.querySelector('.phone-label')?.value,carrier:document.querySelector('.phone-carrier')?.value,prov:document.querySelector('.phone-province')?.value,city:document.querySelector('.phone-city')?.value,fee:document.querySelector('.phone-fee')?.value,renew:document.querySelector('.phone-renew')?.value,status:document.querySelector('.phone-status')?.value,doc:document.querySelector('.phone-doc')?.selectedOptions?.[0]?.textContent||''})")
   console.log('[render-check] phone-edit', JSON.stringify(pre))
   if (pre.label !== '13700137000' || pre.carrier !== '联通' || pre.prov !== '浙江' || pre.city !== '杭州' || pre.fee !== '79' || pre.renew !== '2027-03-01' || pre.status !== '在用' || !pre.doc.includes('身份证')) problems.push('手机号编辑未回填 ' + JSON.stringify(pre))
+  await shot('07-编辑手机号-回填.png')
   await setV('.phone-status', '停机')
   await win.webContents.executeJavaScript("[...document.querySelectorAll('.dialog button')].find(b=>b.innerText.trim()==='保存手机号')?.click()"); await sleep(700); body = await text()
   if (!body.includes('停机')) problems.push('编辑手机号后状态未更新')
+  await sleep(200); await shot('08-编辑后-状态停机.png')
   await win.webContents.executeJavaScript("[...document.querySelectorAll('.basic-table button')].find(b=>b.innerText.trim()==='删除')?.click()"); await sleep(400); body = await text()
   if (!body.includes('删除手机号')) problems.push('删除手机号确认文案不对')
+  await shot('09-删除确认-删除手机号.png')
   await win.webContents.executeJavaScript("[...document.querySelectorAll('.dialog button')].find(b=>b.innerText.trim()==='确认删除')?.click()"); await sleep(600)
   if (await rows() !== 0) problems.push('删除手机号后仍在列表')
   await typeSearch(''); await clickSearch(); await sleep(400)
@@ -186,7 +197,7 @@ app.whenReady().then(async () => {
   if (onNav !== '证件') problems.push('未切到证件页，当前 ' + onNav)
   for (const m of ['身份证', '惠平平', '正面', '反面', '＋ 新增证件'])
     if (!body.includes(m)) problems.push('证件页缺「' + m + '」')
-  try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, 'screenshot-documents.png'), img.toPNG()) } catch (e) { problems.push('证件截图失败 ' + e.message) }
+  await shot('10-证件页.png')
   // 设置页：分类已删，其他设置不动
   await clickNav('设置 / 安全'); await sleep(500); body = await text()
   for (const m of ['修改主密码', 'Touch ID 解锁', '自动锁定', '清空示例数据', '导出加密备份', '证件照片默认目录'])
@@ -195,7 +206,7 @@ app.whenReady().then(async () => {
     if (body.includes(gone)) problems.push('设置页仍有「' + gone + '」')
   const settingsControls = await win.webContents.executeJavaScript("({pw:[...document.querySelectorAll('button')].some(b=>b.innerText.trim()==='修改主密码'),touch:!!document.querySelector('input[type=checkbox]')})")
   if (!settingsControls.pw || !settingsControls.touch) problems.push('设置开关不存在 ' + JSON.stringify(settingsControls))
-  try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(ROOT, 'screenshot-settings.png'), img.toPNG()) } catch (e) { problems.push('设置截图失败 ' + e.message) }
+  await shot('11-设置页.png')
   // 立即锁定：切锁定画面模糊遮罩，不显示未解锁错误文字，不露出设置页内容；主密码解锁后遮罩去掉
   await win.webContents.executeJavaScript("[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='立即锁定')?.click()"); await sleep(800)
   const lockNowState = await win.webContents.executeJavaScript(`(()=>{const o=document.querySelector('.lock-overlay');const app=document.querySelector('.app');

@@ -787,3 +787,14 @@ test('国内 App 整理：App 字段落盘校验与旧数据迁移不破坏', as
   assert.deepEqual(vault.validateData(next), [])
   assert.equal(L.guessAppCompany('美团外卖'), '美团'); assert.equal(L.guessAppCompany('哔哩哔哩'), '哔哩哔哩'); assert.equal(L.guessAppCompany('某某新App'), '其他')
 })
+
+test('模板不直接调用 window.api：统一走方法，避免运行时 TypeError（设置页打开数据目录回归）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  const tpl = src.slice(src.indexOf('<template>'), src.indexOf('<style>'))
+  // Vue 模板表达式取不到 window（不在全局白名单），手写 window.api.xxx() 点击即抛 TypeError
+  assert.equal(/window\.api/.test(tpl), false, '模板里仍有 window.api 直接调用')
+  assert.ok(/@click="openDataDir"/.test(tpl), '打开数据目录按钮未绑定 openDataDir 方法')
+  assert.ok(/async function openDataDir\s*\(\)/.test(src), '缺少 openDataDir 方法')
+  assert.ok(/window\.api\.openDataDir\(\)/.test(src), 'openDataDir 方法未调用主进程通道')
+})

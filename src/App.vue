@@ -877,6 +877,13 @@ async function confirmImport(password) {
   applyData(r.data); dialog.value = null; settingsMsg.value = '备份已恢复'
 }
 async function viewLog() { const r = await window.api.readLog(); logText.value = r.text || '（暂无日志）'; dialog.value = { kind: 'log' } }
+// 模板里不能直接写 window.api（模板表达式取不到 window，点击会抛 TypeError），统一走方法
+async function openDataDir() {
+  try {
+    const r = await window.api.openDataDir()
+    if (r && r.ok === false) settingsMsg.value = r.error || '打开数据目录失败'
+  } catch (e) { settingsMsg.value = '打开数据目录失败：' + String(e?.message || e) }
+}
 async function checkUpdate() {
   updateMsg.value = '正在检查…'
   const r = await window.api.checkUpdate()
@@ -989,19 +996,19 @@ async function checkUpdate() {
         </div></div>
         <div v-if="docForm" class="overlay"><div class="dialog card form-dialog"><b class="t">{{ docForm.id ? '编辑证件' : '新增证件' }}</b><br>
           <span class="lb">证件分类*</span>
-          <input v-model="docForm.docType" list="doc-type-list" placeholder="选已有分类，或直接输入新增分类" @change="onDocTypeChange">
+          <input v-model="docForm.docType" class="doc-type" list="doc-type-list" placeholder="选已有分类，或直接输入新增分类" @change="onDocTypeChange">
           <datalist id="doc-type-list"><option v-for="t in docTypes" :key="t.name" :value="t.name"></option></datalist>
           <span class="lb" style="width:76px">照片张数</span>
-          <select :value="docForm.photoCount" @change="setDocPhotoCount($event.target.value)">
+          <select class="doc-count" :value="docForm.photoCount" @change="setDocPhotoCount($event.target.value)">
             <option v-for="n in 10" :key="n" :value="n">{{ n }}张</option>
           </select>
           <p class="hint">同一弹框完成：先选/新增证件分类、选照片张数（1-10张），再填证件信息一次保存。只有身份证分正反面，其他按上传顺序编号。</p>
-          <span class="lb" style="width:56px">姓名</span><input v-model="docForm.holderName" placeholder="惠平平">
-          <span class="lb" style="width:56px">拼音</span><input v-model="docForm.holderPinyin" placeholder="HuiPingping"><br>
-          <span class="lb">证件号</span><input v-model="docForm.docNumber" style="min-width:280px" placeholder="整库加密，日志不写证件号">
-          <span class="lb" style="width:56px">有效期</span><input v-model="docForm.expiryDate" type="date"><br>
-          <span class="lb">发证机关</span><input v-model="docForm.issuer" style="min-width:280px">
-          <span class="lb" style="width:56px">备注</span><input v-model="docForm.note" style="min-width:220px">
+          <span class="lb" style="width:56px">姓名</span><input v-model="docForm.holderName" class="doc-holder" placeholder="惠平平">
+          <span class="lb" style="width:56px">拼音</span><input v-model="docForm.holderPinyin" class="doc-pinyin" placeholder="HuiPingping"><br>
+          <span class="lb">证件号</span><input v-model="docForm.docNumber" class="doc-number" style="min-width:280px" placeholder="整库加密，日志不写证件号">
+          <span class="lb" style="width:56px">有效期</span><input v-model="docForm.expiryDate" class="doc-expiry" type="date"><br>
+          <span class="lb">发证机关</span><input v-model="docForm.issuer" class="doc-issuer" style="min-width:280px">
+          <span class="lb" style="width:56px">备注</span><input v-model="docForm.note" class="doc-note" style="min-width:220px">
           <div class="row" style="margin-top:10px;flex-wrap:wrap">
             <div v-for="i in docPhotoSlots" :key="i" class="doc-drop"
               @dragover.prevent @drop="dropDocPhoto(i, $event)">
@@ -1065,7 +1072,7 @@ async function checkUpdate() {
           <p class="hint">备份文件同样加密；导入会覆盖当前全部数据。</p></div>
         <div class="card" style="margin-top:10px"><b class="t">数据与日志目录</b><br>
           数据：{{ status.dataDir }}/vault.enc<br>日志：{{ status.logFile }}<br>
-          <button class="btn" @click="window.api.openDataDir()">打开数据目录</button>
+          <button class="btn" @click="openDataDir">打开数据目录</button>
           <button class="btn" @click="viewLog">查看日志</button></div>
         <div class="card" style="margin-top:10px"><b class="t">关于</b> 版本 {{ APP_VERSION }}
           <button class="btn" @click="checkUpdate">检查更新</button>

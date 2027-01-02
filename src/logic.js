@@ -907,3 +907,149 @@ export function filterDataTab(data, key, query = '') {
     [i.label, ...identityDetailLines(data, i).flat(), ...(i.customFields || []).flatMap(f => [f.name, f.value])]
       .filter(Boolean).join(' ').toLowerCase().includes(q)))
 }
+
+
+// ---- 批量导入 App（CSV，2027-01-02）----
+// 上百个 App 不手动一个个建：下载模板（CSV，可直接用 Excel / Numbers / WPS 打开编辑另存）
+// 或把名单交给 AI 生成 CSV → App 里选文件 → 预览（新增几条、跳过几行、自动补哪些手机号/微信/邮箱/支付方式）→ 确认一次写入。
+export const APP_IMPORT_HEADERS = ['App名称', '类别', '公司', '地区', '用户名', '注册手机号', '绑定微信', '绑定邮箱', '支付方式', '备注']
+const APP_IMPORT_ALIASES = {
+  name: ['app名称', 'app', 'app名', '名称', '应用', '应用名称'],
+  category: ['类别', '分类', '类型'],
+  company: ['公司', '平台/公司', '平台', '公司/平台'],
+  region: ['地区', '区域'],
+  username: ['用户名', '账号', '帐号'],
+  phone: ['注册手机号', '手机号', '手机', '注册号码'],
+  wechat: ['绑定微信', '微信', '微信号'],
+  email: ['绑定邮箱', '邮箱', '邮箱地址'],
+  payments: ['支付方式', '支付', '钱包'],
+  note: ['备注', '说明'],
+}
+const normHeader = h => String(h || '').replace(/^\uFEFF/, '').trim().toLowerCase().replace(/\s+/g, '')
+const csvCell = v => /[",\r\n]/.test(String(v ?? '')) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v ?? '')
+// 解析 CSV：支持 BOM、CRLF、引号包裹/转义、单元格内换行；自动识别逗号或 Tab 分隔
+export function parseCsv(text) {
+  const src = String(text ?? '').replace(/^\uFEFF/, '')
+  if (!src.trim()) return []
+  const firstLine = src.split(/\r?\n/)[0] || ''
+  const delim = firstLine.split('\t').length > firstLine.split(',').length ? '\t' : ','
+  const rows = []; let row = [], cell = '', inQ = false
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]
+    if (inQ) {
+      if (ch === '"') { if (src[i + 1] === '"') { cell += '"'; i++ } else inQ = false }
+      else cell += ch
+    } else if (ch === '"') inQ = true
+    else if (ch === delim) { row.push(cell); cell = '' }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i++
+      row.push(cell); cell = ''; rows.push(row); row = []
+    } else cell += ch
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
+  return rows.map(r => r.map(c => String(c).trim())).filter(r => r.some(c => c !== ''))
+}
+export function buildAppImportTemplate() {
+  const lines = [APP_IMPORT_HEADERS.join(',')]
+  return '\uFEFF' + lines.join('\r\n') + '\r\n'
+}
+const splitMulti = v => String(v || '').split(/[|;；、]/).map(s => s.trim()).filter(Boolean)
+const PAY_TOKEN_MAP = { '微信': '微信支付', '微信钱包': '微信支付', '微信支付': '微信支付', '支付宝': '支付宝', '银行卡': '银行卡', 'applepay': 'Apple Pay', 'apple pay': 'Apple Pay' }
+const payTokenLabel = t => PAY_TOKEN_MAP[String(t || '').trim().toLowerCase()] || String(t || '').trim()
+// 预览和导入共用同一套计算：返回将要写入的新数据 + 预览摘要（不修改入参）
+export function planAppImport(data, csvText) {
+  const src = JSON.parse(JSON.stringify(data || {}))
+  for (const k of ['accounts', 'identities', 'bindings', 'documents']) if (!Array.isArray(src[k])) src[k] = []
+  const created = { phone: [], wechat: [], email: [], payment: [] }
+  const skipped = []
+  const rows = parseCsv(csvText)
+  const empty = { rowCount: 0, willAdd: 0, skipped: [], created, added: [] }
+  if (!rows.length) return { data: src, summary: { ...empty, error: '文件是空的' }, error: '文件是空的' }
+  const head = rows[0].map(normHeader)
+  const col = {}
+  for (const [field, names] of Object.entries(APP_IMPORT_ALIASES)) {
+    const idx = head.findIndex(h => names.includes(h))
+    if (idx >= 0) col[field] = idx
+  }
+  if (col.name == null) {
+    const error = '第一行需要是表头且包含「App名称」列（可先点「下载模板」）'
+    return { data: src, summary: { ...empty, error }, error }
+  }
+  const existingIds = new Set([...src.accounts, ...src.identities].map(x => x.id))
+  let seq = 0
+  const nextId = p => { let id; do { seq++; id = `imp-${p}-${Date.now().toString(36)}-${seq}` } while (existingIds.has(id)); existingIds.add(id); return id }
+  const seen = new Set(src.accounts.map(a => String(a.name || '').trim().toLowerCase()))
+  const createdSet = { phone: new Set(), wechat: new Set(), email: new Set(), payment: new Set() }
+  const rowCount = rows.length - 1
+  const added = []
+  for (let ri = 1; ri < rows.length; ri++) {
+    const row = rows[ri], rNo = ri + 1
+    const cell = f => col[f] != null ? String(row[col[f]] || '').trim() : ''
+    const name = cell('name')
+    if (!name) { skipped.push({ row: rNo, name: '', reason: 'App 名称为空' }); continue }
+    if (name.length > 60) { skipped.push({ row: rNo, name, reason: 'App 名称超过 60 字' }); continue }
+    const company = cell('company') || guessAppCompany(name)
+    if (company.length > 30) { skipped.push({ row: rNo, name, reason: '公司超过 30 字' }); continue }
+    const region = cell('region') || '中国大陆'
+    if (region.length > 30) { skipped.push({ row: rNo, name, reason: '地区超过 30 字' }); continue }
+    const key = name.toLowerCase()
+    if (seen.has(key)) { skipped.push({ row: rNo, name, reason: '已存在同名 App（或上一行重复）' }); continue }
+    // 手机号：按完整号码数字匹配已录手机号（含「13800138000（主号）」这种标签）；没有就自动新建一条
+    let signupPhoneId = null
+    const pRaw = cell('phone')
+    if (pRaw) {
+      const pd = digitsOnly(pRaw)
+      let it = src.identities.find(i => i.type === 'phone' && (String(i.label || '').trim() === pRaw
+        || (pd.length >= 7 && (digitsOnly(i.label) === pd || String(i.label || '').includes(pRaw)))))
+      if (!it) {
+        it = { id: nextId('phone'), type: 'phone', label: pRaw, ...PHONE_DEFAULTS, customFields: [], note: 'CSV 批量导入自动创建', status: '在用' }
+        src.identities.push(it); created.phone.push(pRaw); createdSet.phone.add(pRaw)
+      }
+      signupPhoneId = it.id
+    }
+    let wechatId = null
+    const wRaw = splitMulti(cell('wechat'))[0] || ''
+    if (wRaw) {
+      let it = src.identities.find(i => i.type === 'wechat' && !isLegacyIdentity(i) && String(i.label || '').trim().toLowerCase() === wRaw.toLowerCase())
+      if (!it) {
+        it = { id: nextId('wechat'), type: 'wechat', label: wRaw, ...WECHAT_DEFAULTS, customFields: [], note: 'CSV 批量导入自动创建' }
+        src.identities.push(it); created.wechat.push(wRaw); createdSet.wechat.add(wRaw)
+      }
+      wechatId = it.id
+    }
+    let emailId = null
+    const eRaw = splitMulti(cell('email'))[0] || ''
+    if (eRaw) {
+      let it = src.identities.find(i => i.type === 'email' && String(i.label || '').trim().toLowerCase() === eRaw.toLowerCase())
+      if (!it) {
+        it = { id: nextId('email'), type: 'email', label: eRaw, ...EMAIL_DEFAULTS, customFields: [], note: 'CSV 批量导入自动创建' }
+        src.identities.push(it); created.email.push(eRaw); createdSet.email.add(eRaw)
+      }
+      emailId = it.id
+    }
+    const paymentIds = []
+    for (const tok of splitMulti(cell('payments'))) {
+      const label = payTokenLabel(tok)
+      let it = src.identities.find(i => i.type === 'payment' && String(i.label || '').trim() === label)
+        || src.identities.find(i => i.type === 'payment' && paymentChannelOf(i) === label)
+      if (!it) {
+        it = { id: nextId('pay'), type: 'payment', label, payType: '支付平台', region: '中国大陆', currency: 'CNY', tail: '',
+          channel: paymentChannelOf({ label }), bankIds: [], bankId: null, platform: '', note: 'CSV 批量导入自动创建', customFields: [] }
+        src.identities.push(it); created.payment.push(label); createdSet.payment.add(label)
+      }
+      if (!paymentIds.includes(it.id)) paymentIds.push(it.id)
+    }
+    const username = cell('username').slice(0, 100)
+    const note = cell('note').slice(0, 500)
+    // 分类必须落在主进程校验允许的 5 类里（互联网/AI/邮箱/系统/其他），表里写了别的就归「其他」
+    const rawCat = cell('category'), cat = /^ai$/i.test(rawCat) ? 'AI' : (['互联网', 'AI', '邮箱', '系统', '其他'].includes(rawCat) ? rawCat : '其他')
+    src.accounts.push({ id: nextId('acc'), name, category: cat, username, note, loginMethod: '',
+      dependsOnId: null, family: company, region, customFields: [], createdAt: new Date().toISOString(),
+      signupPhoneId, wechatId, emailId, paymentIds })
+    seen.add(key); added.push(name)
+  }
+  // 同一批里若不同行都写了同一个新手机号，只算新建一次（提前按写入顺序收集，上面 createdSet 只用于去重计数）
+  created.phone = [...createdSet.phone]; created.wechat = [...createdSet.wechat]
+  created.email = [...createdSet.email]; created.payment = [...createdSet.payment]
+  return { data: src, summary: { rowCount, willAdd: added.length, skipped, created, added } }
+}

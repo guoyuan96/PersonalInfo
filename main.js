@@ -273,6 +273,28 @@ ipcMain.handle('pi:choose-photo-dir', async () => {
     return { ok: true, photoDir: r.filePaths[0], data: publicData() }
   } catch (e) { logError('choose-photo-dir', e.message); return fail(e) }
 })
+// ---- 批量导入 App（CSV）：选表格文件读到内存 / 保存导入模板 ----
+ipcMain.handle('pi:pick-import-csv', async () => {
+  try {
+    if (!unlocked()) throw new Error('已锁定')
+    const r = await dialog.showOpenDialog(win, { title: '选择 App 导入表格（CSV）', properties: ['openFile'],
+      filters: [{ name: 'CSV 表格', extensions: ['csv', 'txt', 'tsv'] }] })
+    if (r.canceled || !r.filePaths?.[0]) return { ok: false, canceled: true }
+    const file = r.filePaths[0], st = fs.statSync(file)
+    if (st.size > 2 * 1024 * 1024) throw new Error('表格文件过大（不超过 2MB，约几千行）')
+    return { ok: true, name: path.basename(file), text: fs.readFileSync(file, 'utf8') }
+  } catch (e) { logError('pick-import-csv', e.message); return fail(e) }
+})
+ipcMain.handle('pi:save-import-template', async (_e, text) => {
+  try {
+    if (!unlocked()) throw new Error('已锁定')
+    const r = await dialog.showSaveDialog(win, { title: '保存 App 导入模板', defaultPath: 'MyInfo-App导入模板.csv',
+      filters: [{ name: 'CSV 表格', extensions: ['csv'] }] })
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true }
+    fs.writeFileSync(r.filePath, String(text || ''), 'utf8')
+    return { ok: true, path: r.filePath }
+  } catch (e) { logError('save-import-template', e.message); return fail(e) }
+})
 ipcMain.handle('pi:client-error', (_e, a) => { logError('renderer:' + (a?.source || ''), a?.message || ''); return { ok: true } })
 // 直接修改假数据：数据目录放 demo.pending 标记，下次解锁后界面自动把国内 App 演示数据写进真实库（一次性）
 ipcMain.handle('pi:demo-consume', () => {

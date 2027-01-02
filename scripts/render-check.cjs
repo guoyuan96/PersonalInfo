@@ -43,7 +43,7 @@ function stubPreload(mode = 'normal') {
 const { contextBridge } = require('electron')
 const V = require(${JSON.stringify(path.join(ROOT, 'vault.cjs'))})
 const MODE = ${JSON.stringify(mode)}
-let data = (MODE === 'empty' || MODE === 'setup' || MODE === 'demo-auto') ? ${empty} : ${seed}
+let data = (MODE === 'empty' || MODE === 'setup' || MODE === 'demo-auto' || MODE === 'import-csv') ? ${empty} : ${seed}
 let demoPending = MODE === 'demo-auto'
 let locked = MODE === 'setup' || MODE.indexOf('locked-') === 0
 let hasVault = MODE !== 'setup'
@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('api', {
     return { ok: true, status: 'ok', latest: '1.0.0' } },
   clientError: async () => ({ ok: true }),
   demoConsume: async () => { const p = demoPending; demoPending = false; return { ok: true, pending: p } },
+  pickImportCsv: async () => MODE === 'import-csv' ? ({ ok: true, name: '测试导入.csv', text: 'App名称,类别,公司,注册手机号,绑定微信,绑定邮箱,支付方式,备注,用户名\\n快手,其他,快手,13800138000,my_wx,,微信支付|支付宝,批量导入测试,gy_ks\\n腾讯视频,互联网,腾讯,13800138000,,qq@qq.com,Apple Pay,,tencent_v\\n哔哩哔哩2,互联网,哔哩哔哩,13800138000,my_wx,qq@qq.com,微信支付,,bili2\\n快手,其他,,,,,,重复行,\\n' }) : ({ ok: false, canceled: true }),
+  saveImportTemplate: async (t) => MODE === 'import-csv' ? ({ ok: true, path: '/tmp/PersonalInfo/MyInfo-App导入模板.csv', len: String(t || '').length }) : ({ ok: false, canceled: true }),
 })`)
   return file
 }
@@ -178,8 +180,8 @@ app.whenReady().then(async () => {
   console.log('[render-check] window', winSize.join('x'), 'scrollbar', JSON.stringify(sb))
   expect(winSize[0] > 980, '窗口未放大，仍 ' + winSize.join('x'))
   expect(sb && sb.ox === 'scroll' && sb.oy === 'scroll', '.main overflow 不是 scroll: ' + JSON.stringify(sb))
-  const palette = await js("(()=>{const b=getComputedStyle(document.body);const btn=document.querySelector('.btn.pri');return {color:b.color,bg:b.backgroundColor,btnBg:btn?getComputedStyle(btn).backgroundColor:''}})()")
-  expect(palette.bg === 'rgb(243, 244, 248)' && palette.color === 'rgb(27, 31, 42)', '不是新浅色主题 ' + JSON.stringify(palette))
+  const palette = await js("(()=>{const b=getComputedStyle(document.body);const btn=document.querySelector('.identity-toolbar .add-btn');return {color:b.color,bg:b.backgroundColor,btnBg:btn?getComputedStyle(btn).backgroundColor:''}})()")
+  expect(palette.bg === 'rgb(242, 242, 247)' && palette.color === 'rgb(0, 0, 0)' && palette.btnBg === 'rgb(0, 122, 255)', '不是 iOS 设置风主题 ' + JSON.stringify(palette))
 
   // 侧栏四页 + 数据页标签
   const navs = await js("[...document.querySelectorAll('.nav')].map(e=>e.innerText.trim())")
@@ -936,6 +938,36 @@ app.whenReady().then(async () => {
   expect(demoTabs2.join('|') === '手机号0|微信0|邮箱0|银行卡0|支付方式0|其他0', '清空假数据后数据页计数不对: ' + JSON.stringify(demoTabs2))
   qw.destroy()
 
+  // ---- S. 批量导入 App（CSV）：空库 → 批量导入 → 下载模板 → 选文件预览 → 确认导入 → 列表/统计/自动补建 ----
+  group('S 批量导入 App（CSV）：模板/选文件/预览/确认导入/自动补建/跳过重复')
+  const iw = await openWin('import-csv', 1100)
+  const IW = makeApi(iw)
+  await IW.clickNav('App'); await sleep(450)
+  expect(await IW.clickIn('.app-toolbar button', '批量导入'), 'App 页找不到「批量导入」按钮'); await sleep(300)
+  let sdlg = await IW.dlg()
+  for (const m of ['批量导入 App', '下载 CSV 模板', '选择 CSV 文件', 'App名称'])
+    expect(sdlg.includes(m), '批量导入弹框缺「' + m + '」: ' + sdlg.slice(0, 160))
+  expect(await IW.clickBtn('下载 CSV 模板'), '找不到下载 CSV 模板按钮'); await sleep(350)
+  expect((await IW.dlg()).includes('模板已保存'), '下载模板后无保存提示: ' + await IW.dlg())
+  expect(await IW.clickBtn('选择 CSV 文件'), '找不到选择 CSV 文件按钮'); await sleep(500)
+  sdlg = await IW.dlg()
+  expect(sdlg.includes('测试导入.csv') && sdlg.includes('共 4 行，可新增 3 个 App；跳过 1 行'), '导入预览文案不对: ' + sdlg.slice(0, 400))
+  expect(sdlg.includes('自动新建手机号：13800138000') && sdlg.includes('自动新建微信：my_wx') && sdlg.includes('自动新建邮箱：qq@qq.com') && sdlg.includes('自动新建支付方式：微信支付、支付宝、Apple Pay'), '自动补建预览不对: ' + sdlg.slice(0, 500))
+  expect(sdlg.includes('第 5 行「快手」：已存在同名 App'), '重复行跳过原因不对: ' + sdlg.slice(0, 600))
+  expect(await IW.clickBtn('确认导入'), '找不到确认导入按钮'); await sleep(900)
+  const sTxt = await IW.text()
+  expect(sTxt.includes('已导入 3 个 App，自动新建 手机号 1 个、微信 1 个、邮箱 1 个、支付方式 3 个，跳过 1 行'), '导入结果提示不对: ' + sTxt.slice(0, 300))
+  const sRows = await IW.js("[...document.querySelectorAll('.app-table tbody tr.app-row')].map(r=>({name:r.querySelector('.app-name')?.innerText.trim()||'',phone:r.querySelector('.app-phone')?.innerText.trim()||'',we:r.querySelector('.app-wechat-email')?.innerText.trim()||'',pay:r.querySelector('.app-payments')?.innerText.trim()||''}))")
+  expect(sRows.length === 3 && sRows.some(r => r.name === '快手') && sRows.some(r => r.name === '腾讯视频') && sRows.some(r => r.name === '哔哩哔哩2'), '导入后 App 列表不对: ' + JSON.stringify(sRows))
+  const sKs = sRows.find(r => r.name === '快手'), sTen = sRows.find(r => r.name === '腾讯视频'), sBili = sRows.find(r => r.name === '哔哩哔哩2')
+  expect(sKs && sKs.phone === '13800138000' && sKs.we === 'my_wx' && sKs.pay === '微信支付、支付宝', '快手导入行不对: ' + JSON.stringify(sKs))
+  expect(sTen && sTen.we === 'qq@qq.com' && sTen.pay === 'Apple Pay', '腾讯视频导入行不对: ' + JSON.stringify(sTen))
+  expect(sBili && sBili.we === 'my_wx / qq@qq.com' && sBili.pay === '微信支付', '哔哩哔哩2导入行不对: ' + JSON.stringify(sBili))
+  await IW.clickNav('数据'); await sleep(500)
+  const sTabs = await IW.js("[...document.querySelectorAll('.data-tab')].map(e=>e.innerText.replace(/\\s+/g,' ').trim())")
+  expect(sTabs.join('|') === '手机号1|微信1|邮箱1|银行卡0|支付方式3|其他0', '导入后数据页计数不对: ' + JSON.stringify(sTabs))
+  iw.destroy()
+
   // ---- R. 解锁后自动写入假数据：demo.pending 标记 → 直接改真实库，无需手动点「载入假数据」 ----
   group('R 解锁后自动写入假数据：demo.pending 标记 → 自动落库并跳到 App 页，不重复写入')
   const rw = await openWin('demo-auto', 1500)
@@ -960,4 +992,4 @@ app.whenReady().then(async () => {
   for (const e of consoleErrors) fail('console error: ' + e)
   if (problems.length) finish(1, ['[render-check] FAIL', ...problems.map(p => '  - ' + p)])
   else finish(0, ['[render-check] PASS 全部 ' + groups.length + ' 组功能通过（全部用假数据在隔离内存库里真实点击走完，未写任何截图文件）：', ...groups.map(g => '  ✓ ' + g)])
-}).catch(e => finish(2, ['[render-check] FAIL ' + (e && e.message || e)]))
+}).catch(e => finish(2, ['[render-check] FAIL ' + (e && e.message || e), ...consoleErrors.slice(0,8).map(x=>'[console] '+x)]))

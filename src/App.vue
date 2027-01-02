@@ -13,7 +13,7 @@ import { IDENTITY_META, LOGIN_METHODS,
   identityTypeOptions, searchIdentities, identityDetailLines, identityMeta, typeCodeOfInput, learnedFields, withLearnedFields, BASIC_INFO_TYPE, learnedBasicFields, cleanBasicFields, searchBasicInfo, clearSeedData, taxonomyOptions, documentTypeOptions, setTaxonomy, findDuplicateAccounts, unlockMode, nextTouchFailures, TOUCH_MAX_FAILURES,
   WECHAT_STATUSES, WECHAT_DEFAULTS, normalizeWechat, isLegacyIdentity, EMAIL_PROVIDERS, EMAIL_SOURCE_TYPES, EMAIL_DEFAULTS, normalizeEmail,
   PAYMENT_CHANNELS, paymentChannelOf, paymentBankIds, paymentChannelCounts, refLabel, APP_REGIONS, APP_COMPANIES, guessAppCompany,
-  appLinksOf, filterApps, appChannelSummary, dataTabsOf, filterDataTab, companyOf, phoneMonthlyTotal, bankLabel, digitsOnly, loadDemoData } from './logic.js'
+  appLinksOf, filterApps, appChannelSummary, dataTabsOf, filterDataTab, companyOf, phoneMonthlyTotal, bankLabel, digitsOnly, loadDemoData, planAppImport, buildAppImportTemplate } from './logic.js'
 
 const page = ref('overview') // 只保留三页：overview 数据 / documents 证件 / settings 设置安全
 // 隔离骨架：status 先给默认值，通道失败也先进首页骨架，失败模块单独红字+重试
@@ -59,6 +59,7 @@ const idDraft = ref({ type: '', query: '' }), idApplied = ref({ type: '', query:
 const dataTab = ref('phone'), dataDraft = ref(''), dataApplied = ref('')
 // App 页：平台账号 + 注册手机号/微信/邮箱/支付方式
 const appDraft = ref(''), appApplied = ref(''), appPage = ref(1)
+const appImportMsg = ref('') // 批量导入结果提示
 const docThumbs = ref({}), docBigPhoto = ref(null) // 缩略图/大图 dataUrl，锁定即清
 const dialog = ref(null) // {kind, ...}
 const logText = ref(''), updateMsg = ref(''), settingsMsg = ref('')
@@ -343,6 +344,38 @@ async function savePaymentForm() {
 }
 // App（平台账号）
 function applyAppSearch() { appApplied.value = String(appDraft.value || '').trim(); appPage.value = 1 }
+// ---- 批量导入 App（CSV）：下载模板 → 选文件 → 预览（新增/跳过/自动补建）→ 确认一次写入 ----
+function openImportApps() { dialog.value = { kind: 'import-apps', fileName: '', text: '', preview: null, error: '', templateMsg: '' } }
+async function downloadImportTemplate() {
+  try {
+    const r = await window.api.saveImportTemplate(buildAppImportTemplate())
+    if (!r || r.ok === false) { if (dialog.value) dialog.value.error = r?.error || '保存模板失败'; return }
+    if (r.canceled) return
+    if (dialog.value) dialog.value.templateMsg = '模板已保存：' + r.path
+  } catch (e) { if (dialog.value) dialog.value.error = '保存模板失败：' + String(e?.message || e) }
+}
+async function pickImportCsv() {
+  try {
+    const r = await window.api.pickImportCsv()
+    if (!r || r.ok === false) { if (r?.canceled) return; if (dialog.value) dialog.value.error = r?.error || '读取文件失败'; return }
+    const plan = planAppImport(data.value, r.text)
+    dialog.value = { ...dialog.value, kind: 'import-apps', fileName: r.name || '导入表格.csv', text: r.text, preview: plan.summary, error: plan.error || '', templateMsg: '' }
+  } catch (e) { if (dialog.value) dialog.value.error = '读取文件失败：' + String(e?.message || e) }
+}
+async function confirmImportApps() {
+  const d = dialog.value; if (!d?.text) return
+  const plan = planAppImport(data.value, d.text)
+  if (plan.error) { d.error = plan.error; return }
+  const s = plan.summary
+  if (!s.willAdd) { d.error = '没有可导入的新 App（同名 App 已存在或名称为空）'; return }
+  if (!await save(plan.data)) { d.error = errLine.value; return }
+  const c = s.created
+  const extra = [c.phone.length ? '手机号 ' + c.phone.length + ' 个' : '', c.wechat.length ? '微信 ' + c.wechat.length + ' 个' : '',
+    c.email.length ? '邮箱 ' + c.email.length + ' 个' : '', c.payment.length ? '支付方式 ' + c.payment.length + ' 个' : ''].filter(Boolean).join('、')
+  dialog.value = null
+  appDraft.value = ''; appApplied.value = ''; appPage.value = 1
+  appImportMsg.value = `已导入 ${s.willAdd} 个 App` + (extra ? `，自动新建 ${extra}` : '') + (s.skipped.length ? `，跳过 ${s.skipped.length} 行` : '')
+}
 function openAppForm(acc = null) {
   const l = acc ? appLinksOf(data.value, acc) : null
   dialog.value = { kind: 'app-form', error: '', form: { id: acc?.id || null, name: acc?.name || '', company: acc?.family || '',
@@ -974,9 +1007,11 @@ async function checkUpdate() {
         <div class="list-toolbar app-toolbar">
           <input v-model="appDraft" class="search" placeholder="搜索 App / 手机号 / 微信 / 邮箱 / 支付方式…" @keyup.enter="applyAppSearch">
           <button class="btn pri search-btn" @click="applyAppSearch">搜索</button>
+          <button class="btn import-btn" @click="openImportApps">批量导入</button>
           <button class="btn add-btn" @click="openAppForm()">＋ 新增 App</button>
         </div>
-        <p class="hint">共 {{ allApps.length }} 个 App<span v-if="appChannelText">；{{ appChannelText }}</span>。每条 App 记录用哪个手机号注册、绑了哪个微信/邮箱、钱包可用哪些支付方式；支付方式在「数据 → 支付方式」维护，可绑多张银行卡。</p>
+        <p class="hint">共 {{ allApps.length }} 个 App<span v-if="appChannelText">；{{ appChannelText }}</span>。每条 App 记录用哪个手机号注册、绑了哪个微信/邮箱、钱包可用哪些支付方式；支付方式在「数据 → 支付方式」维护，可绑多张银行卡。App 多时用「批量导入」一次读入 CSV 表格。</p>
+        <p v-if="appImportMsg" class="hint hint-success import-msg">{{ appImportMsg }}</p>
         <div class="table-wrap"><table class="data-table app-table">
           <thead><tr><th>App</th><th>注册手机号</th><th>微信 / 邮箱</th><th>支付方式</th><th>操作</th></tr></thead>
           <tbody>
@@ -1221,6 +1256,33 @@ async function checkUpdate() {
           <button class="btn" @click="dialog = null">取消</button>
           <button class="btn pri" @click="saveAppForm">保存 App</button>
         </template>
+        <template v-else-if="dialog.kind === 'import-apps'">
+          <p><b>批量导入 App</b></p>
+          <p class="hint">CSV 表格一行一个 App，上百条一次导入。列：App名称（必填）、类别、公司、地区、用户名、注册手机号、绑定微信、绑定邮箱、支付方式（多个用 | 分隔）、备注。手机号/微信/邮箱/支付方式写已录的会自动匹配，没录过的自动补建；已存在的同名 App 自动跳过。</p>
+          <div class="import-actions">
+            <button class="btn sm" @click="downloadImportTemplate">下载 CSV 模板</button>
+            <button class="btn pri sm" @click="pickImportCsv">选择 CSV 文件</button>
+          </div>
+          <p v-if="dialog.templateMsg" class="hint hint-success">{{ dialog.templateMsg }}</p>
+          <div v-if="dialog.preview" class="import-summary">
+            <p>文件：<b>{{ dialog.fileName }}</b></p>
+            <p>共 {{ dialog.preview.rowCount }} 行，可新增 <b>{{ dialog.preview.willAdd }}</b> 个 App；跳过 {{ dialog.preview.skipped.length }} 行。</p>
+            <p v-if="dialog.preview.created.phone.length || dialog.preview.created.wechat.length || dialog.preview.created.email.length || dialog.preview.created.payment.length" class="import-created">
+              <template v-if="dialog.preview.created.phone.length">自动新建手机号：{{ dialog.preview.created.phone.join('、') }}<br></template>
+              <template v-if="dialog.preview.created.wechat.length">自动新建微信：{{ dialog.preview.created.wechat.join('、') }}<br></template>
+              <template v-if="dialog.preview.created.email.length">自动新建邮箱：{{ dialog.preview.created.email.join('、') }}<br></template>
+              <template v-if="dialog.preview.created.payment.length">自动新建支付方式：{{ dialog.preview.created.payment.join('、') }}</template>
+            </p>
+            <template v-if="dialog.preview.skipped.length">
+              <p class="small">跳过明细（前 6 条）：</p>
+              <ul class="import-skips"><li v-for="s in dialog.preview.skipped.slice(0, 6)" :key="s.row">第 {{ s.row }} 行{{ s.name ? '「' + s.name + '」' : '' }}：{{ s.reason }}</li></ul>
+              <p v-if="dialog.preview.skipped.length > 6" class="small">还有 {{ dialog.preview.skipped.length - 6 }} 行被跳过。</p>
+            </template>
+          </div>
+          <div v-if="dialog.error" class="err">{{ dialog.error }}</div>
+          <button class="btn" @click="dialog = null">取消</button>
+          <button class="btn pri" :disabled="!dialog.preview || !dialog.preview.willAdd" @click="confirmImportApps">确认导入</button>
+        </template>
         <template v-else-if="dialog.kind === 'delete-identity'">
           <p>删除{{ itemTypeLabel(dialog.item) }}「{{ dialog.item?.label }}」？引用它的 App / 记录会同步清除引用，此操作不可恢复</p>
           <button class="btn" @click="dialog = null">取消</button>
@@ -1314,7 +1376,7 @@ async function checkUpdate() {
 </template>
 
 <style>
-/* MyInfo 视觉（2027-01-02 重做）：浅色 macOS 风 —— 中性灰蓝底、纯白卡片、单一亮蓝强调色、苹方字体。
+/* MyInfo 视觉（2027-01-02 重做 v3）：iOS 设置风 —— 浅灰分组底 #F2F2F7、纯白圆角分组、系统蓝 #007AFF、紧凑克制。
    颜色/字号/圆角全部引用 src/tokens.css 变量。 */
 * { box-sizing: border-box; font-family: var(--font); }
 html, body { height: 100%; overflow: hidden; }
@@ -1327,7 +1389,7 @@ button, input, select { font-family: var(--font); }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
-::-webkit-scrollbar-thumb:hover { background: #AAB3C6; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 .app { display: flex; height: 100vh; background: var(--bg); }
@@ -1336,15 +1398,15 @@ button, input, select { font-family: var(--font); }
 .side { width: var(--sidebar-w); flex: none; background: var(--sidebar); border-right: 1px solid var(--border);
   padding: 20px 12px; overflow-y: scroll; overflow-x: hidden; scrollbar-gutter: stable; }
 @media (max-width: 960px) { .side { width: 180px; } }
-.brand { display: flex; align-items: center; gap: 10px; margin: 2px 8px 22px; font-family: var(--font-display);
-  font-size: 17px; font-weight: 700; letter-spacing: -.01em; color: var(--text); white-space: nowrap; }
-.brand-icon { width: 30px; height: 30px; border-radius: 8px; box-shadow: 0 2px 6px rgba(22, 30, 54, .16); }
+.brand { display: flex; align-items: center; gap: 10px; margin: 2px 8px 20px; font-family: var(--font-display);
+  font-size: 19px; font-weight: 700; letter-spacing: -.02em; color: var(--text); white-space: nowrap; }
+.brand-icon { width: 32px; height: 32px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0, 0, 0, .12); }
 .nav { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin: 2px 0; border-radius: 10px;
   color: var(--text-2); font-size: var(--fs-body); font-weight: 500; cursor: pointer; user-select: none;
   transition: background .15s, color .15s, box-shadow .15s; }
-.nav:hover { background: rgba(255, 255, 255, .62); color: var(--text); }
+.nav:hover { background: rgba(255, 255, 255, .55); color: var(--text); }
 .nav.on { background: var(--surface); color: var(--primary); font-weight: 600;
-  box-shadow: 0 1px 2px rgba(22, 30, 54, .07), 0 1px 1px rgba(22, 30, 54, .04); }
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .08), 0 1px 1px rgba(0, 0, 0, .04); }
 .nav-ico { width: 16px; height: 16px; flex: none; opacity: .75; }
 .nav.on .nav-ico { opacity: 1; }
 .side-foot { margin-top: 20px; color: var(--muted); font-size: var(--fs-caption); }
@@ -1354,13 +1416,13 @@ button, input, select { font-family: var(--font); }
 .main > section { max-width: var(--content-max); margin: 0 auto; }
 .page-header { margin: 0 0 18px; }
 .page-title { margin: 0; font-family: var(--font-display); font-size: var(--fs-heading); font-weight: 700;
-  letter-spacing: -.02em; line-height: 1.25; color: var(--text); }
+  letter-spacing: -.025em; line-height: 1.2; color: var(--text); }
 .page-desc { margin: 5px 0 0; font-size: var(--fs-small); color: var(--muted); }
 .page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .back-btn { color: var(--text-2); }
 
 /* 卡片 */
-.card { border: 1px solid var(--border); border-radius: var(--radius-card); padding: 20px 22px; background: var(--surface);
+.card { border: none; border-radius: var(--radius-card); padding: 18px 20px; background: var(--surface);
   box-shadow: var(--shadow); flex: 1; min-width: 0; }
 .card b.t { display: inline-block; font-family: var(--font-display); font-size: 15px; font-weight: 600;
   color: var(--text); letter-spacing: -.005em; line-height: 1.5; }
@@ -1369,24 +1431,23 @@ button, input, select { font-family: var(--font); }
 .big { font-family: var(--font-display); font-size: var(--fs-number); line-height: 1.2; font-weight: 700; color: var(--primary); margin: 6px 0; }
 .red { color: var(--error); }
 
-/* 按钮：默认白底描边；pri 蓝底主操作；danger 红字描边 */
+/* 按钮（iOS 风）：默认浅灰底蓝字；pri 系统蓝底白字；danger 浅红底红字 */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 34px; padding: 0 14px;
-  border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--text);
-  font-size: var(--fs-small); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; margin: 3px 6px 3px 0;
-  box-shadow: 0 1px 1px rgba(22, 30, 54, .04); transition: background .15s, border-color .15s, box-shadow .15s, transform .05s; }
-.btn:hover { background: var(--surface-2); }
+  border: none; border-radius: var(--radius-control); background: var(--fill-2); color: var(--primary);
+  font-size: var(--fs-small); font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; margin: 3px 6px 3px 0;
+  transition: background .15s, color .15s, box-shadow .15s, transform .05s; }
+.btn:hover { background: #DFDFE6; }
 .btn:active { transform: translateY(1px); }
-.btn:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(47, 107, 237, .16); }
-.btn.pri { background: var(--primary); border-color: var(--primary); color: #FFFFFF; font-weight: 600;
-  box-shadow: 0 1px 2px rgba(47, 107, 237, .35); }
-.btn.pri:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
-.btn.danger { color: var(--error); border-color: #F0C8C5; background: var(--surface); }
-.btn.danger:hover { background: var(--error-soft); border-color: #E7B3AF; }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(0, 122, 255, .25); }
+.btn.pri { background: var(--primary); color: #FFFFFF; }
+.btn.pri:hover { background: var(--primary-hover); }
+.btn.danger { background: var(--error-soft); color: var(--error); }
+.btn.danger:hover { background: #FFD9D6; }
 .btn.sm { height: 28px; padding: 0 10px; font-size: var(--fs-caption); border-radius: 8px; margin: 2px 4px 2px 0; }
 .btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
 
 .chip { display: inline-block; border-radius: 999px; padding: 3px 10px; margin: 4px; font-size: var(--fs-caption);
-  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); font-weight: 500; }
+  background: var(--fill-1); color: var(--text-2); border: none; font-weight: 500; }
 .chip.b, .chip.y { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
 .chip.r { background: var(--error-soft); color: var(--error); border-color: transparent; }
 .chip-x { border: none; background: none; color: var(--muted); cursor: pointer; font-weight: 700; padding: 0 0 0 4px; }
@@ -1396,34 +1457,34 @@ button, input, select { font-family: var(--font); }
 /* 表格 */
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 td, th { text-align: left; }
-.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow); }
+.table-wrap { overflow-x: auto; border: none; border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow); }
 table.data-table { width: 100%; min-width: 0; font-size: var(--fs-small); }
-table.data-table th { background: var(--surface-2); color: var(--muted); font-size: var(--fs-caption); font-weight: 600;
-  letter-spacing: .01em; padding: 10px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; text-align: left; }
-table.data-table td { padding: 12px 14px; border-bottom: 1px solid #EEF1F6; vertical-align: middle; color: var(--text); text-align: left; }
+table.data-table th { background: var(--surface); color: var(--muted); font-size: var(--fs-caption); font-weight: 500;
+  letter-spacing: 0; padding: 11px 16px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; text-align: left; }
+table.data-table td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; color: var(--text); text-align: left; }
 table.data-table tbody tr:last-child td { border-bottom: none; }
-table.data-table tbody tr:hover td { background: #FAFBFD; }
-table.data-table tr.click:hover td { background: #FAFBFD; }
+table.data-table tbody tr:hover td { background: #FAFAFC; }
+table.data-table tr.click:hover td { background: #FAFAFC; }
 .basic-table { min-width: 0; }
 .empty-cell { text-align: center; color: var(--muted); padding: 30px 0; font-size: var(--fs-small); }
 
 /* 数据行 */
 .basic-field { display: inline-block; margin: 2px 16px 2px 0; font-size: var(--fs-small); line-height: 1.7; }
-.id-key { color: #8F98AC; font-weight: 500; font-size: 12px; margin-right: 3px; }
+.id-key { color: var(--muted); font-weight: 500; font-size: 12px; margin-right: 3px; }
 .id-val { text-align: right; word-break: break-all; }
 .phone-type-tag { display: block; width: fit-content; margin: 3px 0 0; padding: 1px 8px; border-radius: 999px;
-  background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 600; line-height: 1.65; white-space: nowrap; }
+  background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 500; line-height: 1.65; white-space: nowrap; }
 .basic-table td:first-child b { white-space: nowrap; }
 .basic-actions { width: 150px; white-space: nowrap; }
 .basic-field-row { align-items: center; margin: 6px 0; }
 
 /* 输入控件 */
-input:not([type=checkbox]):not([type=radio]), select { height: 36px; padding: 0 11px; border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control); background: var(--surface); color: var(--text); font-size: var(--fs-small);
-  line-height: 1.4; min-width: 180px; margin: 3px 6px 3px 0; outline: none; transition: border-color .15s, box-shadow .15s; }
-input:not([type=checkbox]):not([type=radio])::placeholder { color: #A3ABBC; }
-input:not([type=checkbox]):not([type=radio]):focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(47, 107, 237, .14); }
-input:not([type=checkbox]):not([type=radio]).invalid { border-color: var(--error); box-shadow: 0 0 0 3px rgba(220, 63, 54, .12); }
+input:not([type=checkbox]):not([type=radio]), select { height: 36px; padding: 0 11px; border: 1px solid transparent;
+  border-radius: var(--radius-control); background: var(--fill-1); color: var(--text); font-size: var(--fs-body);
+  line-height: 1.4; min-width: 180px; margin: 3px 6px 3px 0; outline: none; transition: background .15s, border-color .15s, box-shadow .15s; }
+input:not([type=checkbox]):not([type=radio])::placeholder { color: #A1A1A6; }
+input:not([type=checkbox]):not([type=radio]):focus, select:focus { background: var(--surface); border-color: var(--primary); box-shadow: 0 0 0 3px rgba(0, 122, 255, .18); }
+input:not([type=checkbox]):not([type=radio]).invalid { border-color: var(--error); box-shadow: 0 0 0 3px rgba(255, 59, 48, .18); }
 input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; margin: 0; cursor: pointer; }
 input.search { min-width: 220px; }
 .lb { display: inline-block; width: 96px; color: var(--muted); font-weight: 500; font-size: var(--fs-caption); }
@@ -1434,7 +1495,7 @@ input.search { min-width: 220px; }
 .hint-success { color: var(--success); font-weight: 500; }
 small, .small { color: var(--muted); font-size: var(--fs-caption); line-height: 1.65; }
 .err { color: var(--error); font-size: var(--fs-small); font-weight: 500; margin: 8px 0; padding: 8px 11px;
-  background: var(--error-soft); border: 1px solid #F6D5D2; border-radius: 9px; }
+  background: var(--error-soft); border: none; border-radius: 10px; }
 .ok-line { color: var(--success); font-size: var(--fs-small); font-weight: 500; margin: 8px 0; }
 .empty { text-align: center; padding: 48px 24px; color: var(--muted); line-height: 1.7; }
 .detail-title { font-family: var(--font-display); font-size: var(--fs-heading); font-weight: 700; color: var(--text); margin-bottom: 12px; line-height: 1.3; }
@@ -1452,25 +1513,24 @@ small, .small { color: var(--muted); font-size: var(--fs-caption); line-height: 
   background: var(--surface); font-size: var(--fs-title); font-weight: 600; color: var(--primary); margin: 14px 120px; }
 
 /* 列表页统一工具栏 */
-.list-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow); }
+.list-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; background: transparent;
+  border: none; border-radius: 0; box-shadow: none; }
 .list-toolbar .search { flex: 1 1 260px; margin: 0; min-width: 200px; }
 .list-toolbar select { margin: 0; min-width: 140px; }
 .list-toolbar .btn { margin: 0; }
-.list-toolbar .search-btn { margin-left: auto; background: var(--surface); color: var(--text); border-color: var(--border-strong); box-shadow: none; }
-.list-toolbar .search-btn:hover { background: var(--surface-2); }
-.list-toolbar .add-btn { background: var(--primary); border-color: var(--primary); color: #FFFFFF; font-weight: 600;
-  box-shadow: 0 1px 2px rgba(47, 107, 237, .3); }
-.list-toolbar .add-btn:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.list-toolbar .search-btn { margin-left: auto; background: transparent; color: var(--primary); border: none; box-shadow: none; padding: 0 10px; }
+.list-toolbar .search-btn:hover { background: rgba(0, 122, 255, .08); }
+.list-toolbar .add-btn { background: var(--primary); color: #FFFFFF; font-weight: 600; }
+.list-toolbar .add-btn:hover { background: var(--primary-hover); }
 
-/* 数据页类型标签：分段控件 */
-.data-tabs { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 4px; margin-bottom: 14px; background: var(--sidebar);
-  border: 1px solid var(--border); border-radius: 12px; }
-.data-tab { border: none; background: transparent; color: var(--text-2); border-radius: 9px; padding: 7px 14px;
+/* 数据页类型标签：iOS 分段控件（灰槽 + 白色选中块 + 黑字） */
+.data-tabs { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; margin-bottom: 14px; background: var(--fill-2);
+  border: none; border-radius: var(--radius-control); }
+.data-tab { border: none; background: transparent; color: var(--text); border-radius: 8px; padding: 6px 14px;
   font-size: var(--fs-small); font-weight: 500; line-height: 1.4; cursor: pointer; transition: background .15s, color .15s; }
-.data-tab:hover { color: var(--text); background: rgba(255, 255, 255, .55); }
-.data-tab.on { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: 0 1px 3px rgba(22, 30, 54, .12); }
-.data-tab .n { margin-left: 6px; font-size: 11px; opacity: .7; }
+.data-tab:hover { background: rgba(255, 255, 255, .5); }
+.data-tab.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 1px 1px rgba(0, 0, 0, .04); }
+.data-tab .n { margin-left: 5px; font-size: 11px; color: var(--muted); font-weight: 500; }
 
 /* App 页 */
 .app-sub { display: block; margin-top: 1px; }
@@ -1479,15 +1539,25 @@ small, .small { color: var(--muted); font-size: var(--fs-caption); line-height: 
 .app-phone, .app-wechat-email, .app-payments { color: var(--text-2); }
 .app-payments { color: var(--text); }
 
+/* 批量导入 */
+.list-toolbar .import-btn { background: var(--fill-2); color: var(--primary); }
+.list-toolbar .import-btn:hover { background: #DFDFE6; }
+.import-msg { margin-top: 4px; }
+.import-actions { display: flex; gap: 8px; margin: 12px 0 6px; }
+.import-summary { margin: 12px 0; padding: 12px 14px; background: var(--fill-1); border-radius: 10px; font-size: var(--fs-small); }
+.import-summary p { margin: 0 0 4px; }
+.import-created { color: var(--text-2); line-height: 1.8; }
+.import-skips { margin: 4px 0 4px 18px; padding: 0; color: var(--muted); font-size: var(--fs-caption); line-height: 1.8; }
+
 /* 分页 */
 .pager { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: var(--fs-caption); font-weight: 500; color: var(--muted); }
 .page-btn { min-width: 82px; margin: 0; }
 
 /* 弹框 */
 .overlay { position: fixed; inset: 0; z-index: 999; background: var(--overlay); display: flex; align-items: center; justify-content: center;
-  padding: 20px; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  padding: 20px; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 .dialog { flex: none; width: 440px; max-width: 100%; max-height: 86vh; overflow-y: auto; overflow-x: hidden; background: var(--surface);
-  border: 1px solid rgba(255, 255, 255, .7); border-radius: var(--radius-dialog); padding: 22px 24px; box-shadow: var(--shadow-pop); }
+  border: none; border-radius: var(--radius-dialog); padding: 20px 22px; box-shadow: var(--shadow-pop); }
 .dialog p { margin: 0 0 10px; }
 .dialog p b { font-family: var(--font-display); font-size: var(--fs-title); font-weight: 700; letter-spacing: -.01em; }
 .dialog input:not([type=checkbox]):not([type=radio]) { display: block; width: 100%; margin: 8px 0; }
@@ -1499,24 +1569,24 @@ small, .small { color: var(--muted); font-size: var(--fs-caption); line-height: 
 .phone-row input:not([type=checkbox]):not([type=radio]), .phone-row select { display: inline-block; width: auto; flex: 1; min-width: 0; margin: 0; }
 .phone-row .two { display: flex; gap: 8px; flex: 1; min-width: 0; }
 .checks { display: flex; flex-wrap: wrap; gap: 6px 8px; flex: 1; min-width: 0; align-items: center; }
-.checks .check { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 10px 5px 8px; border: 1px solid var(--border);
-  border-radius: 9px; background: var(--surface-2); font-size: 12.5px; font-weight: 500; color: var(--text); cursor: pointer;
-  line-height: 1.5; transition: border-color .15s, background .15s; }
-.checks .check:hover { border-color: var(--border-strong); background: var(--surface); }
-.checks .check:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-hover); }
+.checks .check { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 10px 5px 8px; border: none;
+  border-radius: 9px; background: var(--fill-1); font-size: 12.5px; font-weight: 500; color: var(--text); cursor: pointer;
+  line-height: 1.5; transition: background .15s; }
+.checks .check:hover { background: var(--fill-2); }
+.checks .check:has(input:checked) { background: var(--primary-soft); color: var(--primary); }
 .checks .check input { display: inline-block; width: auto; min-width: 0; margin: 0; }
 
 /* 证件 */
-.doc-thumb { width: 106px; height: 68px; object-fit: cover; border-radius: 9px; border: 1px solid var(--border); display: inline-block; background: var(--surface-2); }
+.doc-thumb { width: 106px; height: 68px; object-fit: cover; border-radius: 9px; border: 1px solid var(--border); display: inline-block; background: var(--fill-1); }
 table.doc-table td:nth-child(2), table.doc-table td:nth-child(3), table.doc-table td:nth-child(4), table.doc-table td:nth-child(5) { white-space: nowrap; }
 table.doc-table td:last-child { white-space: nowrap; width: 176px; }
-.empty-thumb { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: var(--surface-2);
+.empty-thumb { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: var(--fill-1);
   font-size: var(--fs-caption); text-align: center; }
-.doc-drop { flex: 1; border: 1px dashed var(--border-strong); border-radius: 12px; padding: 14px; background: var(--surface-2); }
+.doc-drop { flex: 1; border: 1px dashed var(--border-strong); border-radius: 12px; padding: 14px; background: var(--fill-1); }
 .doc-preview { width: 100%; max-width: 420px; height: 220px; object-fit: contain; border-radius: 9px; border: 1px solid var(--border);
   display: flex; margin: 6px 0; background: var(--surface); }
 .log-view { white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--fs-caption); max-height: 50vh; overflow-y: auto; background: var(--surface-2); border: 1px solid var(--border);
+  font-size: var(--fs-caption); max-height: 50vh; overflow-y: auto; background: var(--fill-1); border: none;
   border-radius: 10px; padding: 10px 12px; }
 
 /* 旧结构保留（历史页面如仍引用） */

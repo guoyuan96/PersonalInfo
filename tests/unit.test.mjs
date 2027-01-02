@@ -866,9 +866,86 @@ test('假数据直接写入：main/preload 的 demo 标记通道 + 界面解锁�
   for (const m of ['autoApplyPendingDemo', 'demoConsume', 'demoAutoChecked', 'loadDemoData(cloneData())', 'queueMicrotask(autoApplyPendingDemo)'])
     assert.ok(app.includes(m), m)
   assert.ok(seed.includes('demo.pending'), 'seed-demo 脚本未写标记')
-  // 新视觉主题：浅色 macOS 风（新 token 已生效，旧清灰松石配色已移除）
+  // 新视觉主题：iOS 设置风（浅灰分组底 #F2F2F7 + 纯白分组 + 系统蓝 #007AFF，旧配色已移除）
   const tokens = read('../src/tokens.css')
-  for (const m of ['#F3F4F8', '#2F6BED', 'PingFang SC', '-apple-system', '--font-display'])
+  for (const m of ['#F2F2F7', '#007AFF', 'PingFang SC', '-apple-system', '--font-display'])
     assert.ok(tokens.includes(m), m)
   assert.ok(!tokens.includes('#176B63') && !app.includes('#176B63'), '旧清灰松石主色仍在')
+  assert.ok(!tokens.includes('#2F6BED') && !app.includes('#2F6BED'), '旧蓝 #2F6BED 仍在')
+})
+
+test('批量导入 App（CSV）：解析/模板/自动补建手机号微信邮箱支付方式/跳过重复/不破坏原数据', async () => {
+  const L = await import('../src/logic.js')
+  // 解析：BOM、引号、转义、单元格内换行、Tab 分隔
+  assert.deepEqual(L.parseCsv('\uFEFFa,"b,c"\r\n1,"x""y"\n'), [['a', 'b,c'], ['1', 'x"y']])
+  assert.deepEqual(L.parseCsv('a\tb\n1\t2'), [['a', 'b'], ['1', '2']])
+  assert.deepEqual(L.parseCsv('  '), [])
+  // 模板：表头齐全，可直接被自己解析
+  const tpl = L.buildAppImportTemplate()
+  assert.ok(tpl.startsWith('\uFEFF'))
+  const head = L.parseCsv(tpl)[0]
+  for (const h of ['App名称', '类别', '公司', '地区', '用户名', '注册手机号', '绑定微信', '绑定邮箱', '支付方式', '备注'])
+    assert.ok(head.includes(h), h)
+  // 导入：用真实库里的手机号/微信匹配，没录过的自动新建，支付方式按渠道复用已有
+  const base = L.loadDemoData(L.emptyAppData()).data
+  const csv = [
+    'App名称,类别,公司,注册手机号,绑定微信,绑定邮箱,支付方式,备注,用户名',
+    '快手,短视频,快手,13800138000,wx_guoyuan_main,,,新账号,gy_ks',
+    'B站二创,视频,第字节,13911112222,new_wx,new@qq.com,微信支付|支付宝|Apple Pay,多通道,bili_new',
+    '微信,互联网,腾讯,,,,,同名跳过,',
+    ',,,,,,,,缺名称',
+    'B站二创,视频,,13800138000,,,,重复行,',
+  ].join('\n')
+  const before = JSON.stringify(base)
+  const plan = L.planAppImport(base, csv)
+  assert.equal(JSON.stringify(base), before, '预览不应修改原数据')
+  assert.equal(plan.error, undefined)
+  assert.equal(plan.summary.rowCount, 5)
+  assert.equal(plan.summary.willAdd, 2)
+  assert.equal(plan.summary.skipped.length, 3)
+  assert.deepEqual(plan.summary.skipped.map(s => s.row), [4, 5, 6])
+  assert.ok(plan.summary.skipped[0].reason.includes('已存在同名'))
+  assert.ok(plan.summary.skipped[1].reason.includes('名称为空'))
+  assert.deepEqual(plan.summary.created.phone, ['13911112222'])
+  assert.deepEqual(plan.summary.created.wechat, ['new_wx'])
+  assert.deepEqual(plan.summary.created.email, ['new@qq.com'])
+  assert.deepEqual(plan.summary.created.payment, ['Apple Pay'])
+  // 写入后的数据校验通过且引用正确
+  const d = plan.data
+  assert.deepEqual(vault.validateData(d), [])
+  const xhs = d.accounts.find(a => a.name === '快手')
+  const wxMain = d.identities.find(i => i.type === 'wechat' && i.label === 'wx_guoyuan_main')
+  const phoneMain = d.identities.find(i => i.type === 'phone' && i.label.includes('13800138000'))
+  assert.equal(xhs.signupPhoneId, phoneMain.id)
+  assert.equal(xhs.wechatId, wxMain.id)
+  assert.equal(xhs.username, 'gy_ks')
+  assert.equal(xhs.note, '新账号')
+  assert.equal(xhs.category, '其他') // 表里的自定义分类不在允许范围 → 归其他
+  assert.deepEqual(xhs.paymentIds, []) // 支付方式没写就不关联
+  const bili = d.accounts.find(a => a.name === 'B站二创')
+  assert.equal(bili.family, '第字节') // 表里填了什么就写什么
+  // 支付方式：微信支付/支付宝复用已有，Apple Pay 新建
+  const payIds = bili.paymentIds.map(id => d.identities.find(i => i.id === id))
+  assert.deepEqual(payIds.map(p => L.paymentChannelOf(p)).sort(), ['Apple Pay', '微信支付', '支付宝'].sort())
+  // 只填名称的极简表也能导入，手机号自动新建、其余为空
+  const mini = L.planAppImport(L.emptyAppData(), 'App名称,类别\n得到,ai\n得到,其他\n')
+  assert.equal(mini.summary.willAdd, 1)
+  assert.equal(mini.summary.skipped.length, 1)
+  const got = mini.data.accounts[0]
+  assert.equal(got.name, '得到'); assert.equal(got.region, '中国大陆'); assert.equal(got.category, 'AI')
+  assert.equal(got.signupPhoneId, null); assert.deepEqual(got.paymentIds, [])
+  // 没有 App名称 列时报错，不写入任何东西
+  const bad = L.planAppImport(L.emptyAppData(), '名字,电话\n淘宝,13800138000\n')
+  assert.ok(bad.error.includes('App名称'))
+  assert.equal(bad.data.accounts.length, 0)
+})
+
+test('批量导入 App：界面入口/预览弹框/主进程通道齐全', async () => {
+  const fs = await import('node:fs')
+  const read = f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')
+  const app = read('../src/App.vue'), main = read('../main.js'), preload = read('../preload.js')
+  for (const m of ['批量导入', 'openImportApps', 'downloadImportTemplate', 'pickImportCsv', 'confirmImportApps', "kind: 'import-apps'", 'planAppImport', 'buildAppImportTemplate'])
+    assert.ok(app.includes(m), m)
+  assert.ok(main.includes("'pi:pick-import-csv'") && main.includes("'pi:save-import-template'"), '主进程缺批量导入通道')
+  assert.ok(preload.includes('pickImportCsv') && preload.includes('saveImportTemplate'), 'preload 未暴露批量导入通道')
 })

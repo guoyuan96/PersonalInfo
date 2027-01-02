@@ -24,5 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   choosePhotoDir: () => ipcRenderer.invoke('pi:choose-photo-dir'),
   clientError: (a) => ipcRenderer.invoke('pi:client-error', a),
   demoConsume: () => ipcRenderer.invoke('pi:demo-consume'),
+  pickImportCsv: () => ipcRenderer.invoke('pi:pick-import-csv'),
+  saveImportTemplate: (t) => ipcRenderer.invoke('pi:save-import-template', t),
   onLocked: (cb) => ipcRenderer.on('pi:locked', () => cb()),
 })

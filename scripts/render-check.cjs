@@ -181,7 +181,7 @@ app.whenReady().then(async () => {
   expect(winSize[0] > 980, '窗口未放大，仍 ' + winSize.join('x'))
   expect(sb && sb.ox === 'scroll' && sb.oy === 'scroll', '.main overflow 不是 scroll: ' + JSON.stringify(sb))
   const palette = await js("(()=>{const b=getComputedStyle(document.body);const btn=document.querySelector('.identity-toolbar .add-btn');return {color:b.color,bg:b.backgroundColor,btnBg:btn?getComputedStyle(btn).backgroundColor:''}})()")
-  expect(palette.bg === 'rgb(11, 13, 18)' && palette.color === 'rgb(243, 245, 250)' && palette.btnBg === 'rgb(110, 143, 255)', '不是午夜墨蓝主题 ' + JSON.stringify(palette))
+  expect(palette.bg === 'rgb(255, 255, 255)' && palette.color === 'rgb(20, 24, 38)' && palette.btnBg === 'rgb(79, 91, 232)', '不是晨白亮色主题 ' + JSON.stringify(palette))
 
   // 侧栏四页 + 数据页标签
   const navs = await js("[...document.querySelectorAll('.nav')].map(e=>e.innerText.trim())")

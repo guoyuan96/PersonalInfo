@@ -1,52 +1,78 @@
-/* MyInfo 设计变量（2027-01-02 v4 午夜墨蓝 · 整体重设计）：
-   深色墨蓝底 + 蓝紫光晕 + 磨砂玻璃侧栏 + 细描边卡片 + 蓝紫主色带柔光 + 青绿点缀。
-   页面只引用变量，不写裸色值、不写裸字号。 */
+/* MyInfo 设计变量（2027-01-02 v5 晨白 · 亮色重做）：
+   纯白底 + 淡靛蓝侧栏 + 白色圆角卡片（细描边 + 柔影）+ 靛蓝渐变主色 + 青绿点缀。
+   全亮色、不用灰底也不用黑底；页面只引用变量，不写裸色值。 */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
   /* 背景与表面 */
-  --bg: #0B0D12;
-  --surface: #141821;
-  --surface-2: #1A1F2B;
-  --surface-3: #212836;
-  --fill-1: #10141C;
-  --fill-2: #1C2230;
-  --fill-3: #262E40;
-  --sidebar: rgba(16, 19, 26, .82);
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-2: #F7F8FD;
+  --surface-3: #EFF2FB;
+  --fill-1: #F3F5FB;
+  --fill-2: #ECF0F9;
+  --fill-3: #E1E6F5;
+  --sidebar: #F4F6FF;
 
   /* 主色与点缀 */
-  --primary: #6E8FFF;
-  --primary-hover: #8AA4FF;
-  --primary-press: #5B7CF0;
-  --primary-soft: rgba(110, 143, 255, .16);
-  --accent: #35D0BA;
-  --accent-soft: rgba(53, 208, 186, .14);
-  --violet: #9B7BFF;
+  --primary: #4F5BE8;
+  --primary-hover: #414CD4;
+  --primary-press: #3741BC;
+  --primary-soft: #ECEEFF;
+  --primary-border: #C9CFFF;
+  --btn-grad: linear-gradient(180deg, #6C79FF 0%, #4F5BE8 100%);
+  --btn-shadow: 0 6px 16px rgba(79, 91, 232, .30), inset 0 1px 0 rgba(255, 255, 255, .28);
+  --accent: #00B3A4;
+  --accent-soft: #DFF7F3;
+  --violet: #8B5CF6;
 
   /* 文字 */
-  --text: #F3F5FA;
-  --text-2: #C2C9D9;
-  --muted: #7B8398;
-  --faint: #5A6274;
+  --text: #141826;
+  --text-2: #414A5E;
+  --muted: #7B849A;
+  --faint: #9AA2B5;
+  --placeholder: #A4ABBD;
 
   /* 线条与状态 */
-  --border: rgba(255, 255, 255, .08);
-  --border-strong: rgba(255, 255, 255, .14);
-  --success: #3DDC97;
-  --warning: #FFC857;
-  --error: #FF6B7A;
-  --error-soft: rgba(255, 107, 122, .13);
+  --border: #E7EAF4;
+  --border-strong: #D5DAE9;
+  --success: #12A150;
+  --warning: #C07600;
+  --error: #D93B41;
+  --error-soft: #FDECEC;
+  --error-soft-hover: #FBDCDD;
+  --error-border: #F4C6C8;
+
+  /* 交互态底色 */
+  --nav-hover: rgba(79, 91, 232, .08);
+  --nav-on-bg: #FFFFFF;
+  --nav-on-border: #DDE2FA;
+  --nav-on-text: var(--primary);
+  --nav-on-shadow: 0 1px 2px rgba(20, 24, 38, .06), 0 4px 12px rgba(79, 91, 232, .12);
+  --row-hover: #F8F9FE;
+  --tab-on-bg: #FFFFFF;
+  --tab-on-shadow: 0 1px 3px rgba(20, 24, 38, .12), 0 1px 1px rgba(20, 24, 38, .04);
+  --soft-hover: rgba(79, 91, 232, .10);
+  --check-on-bg: var(--primary-soft);
+  --check-on-border: #B9C1FF;
 
   /* 阴影、光晕、遮罩 */
-  --scroll-thumb: rgba(255, 255, 255, .16);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .4);
-  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, .04), 0 12px 32px rgba(0, 0, 0, .28);
-  --shadow-pop: 0 40px 100px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .08);
-  --overlay: rgba(4, 6, 10, .66);
-  --ring: 0 0 0 3px rgba(110, 143, 255, .28);
-  --glow-1: rgba(110, 143, 255, .20);
-  --glow-2: rgba(155, 123, 255, .13);
-  --glow-3: rgba(53, 208, 186, .08);
+  --scroll-thumb: #CDD3E4;
+  --scroll-thumb-hover: #B4BCD2;
+  --shadow: 0 1px 2px rgba(20, 24, 38, .05);
+  --shadow-card: 0 1px 2px rgba(20, 24, 38, .04), 0 10px 28px rgba(20, 24, 38, .05);
+  --shadow-pop: 0 30px 80px rgba(20, 24, 38, .22), 0 3px 12px rgba(20, 24, 38, .08);
+  --overlay: rgba(20, 25, 40, .30);
+  --lock-overlay: rgba(244, 246, 255, .78);
+  --ring: 0 0 0 3px rgba(79, 91, 232, .22);
+  --ring-color: rgba(79, 91, 232, .22);
+  --glow-1: rgba(99, 102, 241, .09);
+  --glow-2: rgba(139, 92, 246, .06);
+  --glow-3: rgba(0, 179, 164, .05);
+  --brand-shadow: 0 6px 16px rgba(79, 91, 232, .30);
+  --avatar-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 4px 10px rgba(20, 24, 38, .16);
+  --dialog-bg: #FFFFFF;
+  --lock-bg: #FFFFFF;
 
   /* 字体：macOS 系统西文字体 + 苹方中文；数字等宽 */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
@@ -55,7 +81,7 @@
   --fs-small: 13px;
   --fs-body: 14px;
   --fs-title: 16px;
-  --fs-heading: 30px;
+  --fs-heading: 28px;
   --fs-number: 30px;
 
   /* 间距与圆角 */
@@ -67,7 +93,7 @@
   --radius-dialog: 20px;
 
   /* 布局 */
-  --sidebar-w: 240px;
+  --sidebar-w: 232px;
   --topbar-h: 52px;
   --content-max: 1160px;
 }

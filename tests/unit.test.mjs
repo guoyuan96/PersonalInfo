@@ -866,15 +866,14 @@ test('假数据直接写入：main/preload 的 demo 标记通道 + 界面解锁�
   for (const m of ['autoApplyPendingDemo', 'demoConsume', 'demoAutoChecked', 'loadDemoData(cloneData())', 'queueMicrotask(autoApplyPendingDemo)'])
     assert.ok(app.includes(m), m)
   assert.ok(seed.includes('demo.pending'), 'seed-demo 脚本未写标记')
-  // 新视觉主题：午夜墨蓝整体重设计（深色底 #0B0D12 + 蓝紫主色 #6E8FFF + 青绿点缀 #35D0BA；旧浅灰/旧配色已移除）
+  // 新视觉主题：晨白亮色重做（纯白底 #FFFFFF + 淡靛蓝侧栏 #F4F6FF + 靛蓝主色 #4F5BE8 + 青绿点缀 #00B3A4；旧浅灰/旧黑已移除）
   const tokens = read('../src/tokens.css')
-  for (const m of ['#0B0D12', '#141821', '#6E8FFF', '#35D0BA', '#F3F5FA', 'PingFang SC', '-apple-system', '--font-display', 'color-scheme: dark'])
+  for (const m of ['#FFFFFF', '#F4F6FF', '#4F5BE8', '#00B3A4', '#141826', 'PingFang SC', '-apple-system', '--font-display', 'color-scheme: light'])
     assert.ok(tokens.includes(m), m)
-  assert.ok(!tokens.includes('#176B63') && !app.includes('#176B63'), '旧清灰松石主色仍在')
-  assert.ok(!tokens.includes('#2F6BED') && !app.includes('#2F6BED'), '旧蓝 #2F6BED 仍在')
-  assert.ok(!tokens.includes('#F2F2F7') && !app.includes('#F2F2F7'), '旧 iOS 浅灰底仍在')
-  assert.ok(!tokens.includes('#007AFF') && !app.includes('#007AFF'), '旧 iOS 系统蓝仍在')
-  // 新结构：侧栏底部状态条、App 字母头像、青绿状态点
+  for (const old of ['#176B63', '#2F6BED', '#F2F2F7', '#007AFF', '#0B0D12', '#6E8FFF', '#35D0BA'])
+    assert.ok(!tokens.includes(old) && !app.includes(old), '旧配色仍在：' + old)
+  assert.ok(!tokens.includes('color-scheme: dark') && !tokens.includes('rgba(255, 255, 255, .08)'), '仍是深色主题')
+  // 新结构：侧栏底部状态条、App 字母头像、柔光底色
   for (const m of ['side-foot', 'side-dot', 'app-avatar', 'appAvatar(a.name)', 'appInitial(a.name)', '本地加密 · 不上云', 'radial-gradient(920px 500px'])
     assert.ok(app.includes(m), m)
 })

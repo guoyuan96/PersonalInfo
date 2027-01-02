@@ -988,6 +988,36 @@ app.whenReady().then(async () => {
   expect((await R.text()).includes('共 15 个 App') && !(await R.text()).includes('共 30 个 App'), '自动写入假数据重复叠加')
   rw.destroy()
 
+  // ---- T. 四套外观主题：设置页点选 → <html data-theme> 整页联动（页面底/侧栏/文字/选中态/主色）→ 保存后回读 ----
+  group('T 四套主题：设置页切换 · 整页联动（底/侧栏/文字/选中态/主色）')
+  await clickNav('设置 / 安全'); await sleep(500)
+  const themeExpect = {
+    indigo: { appBg: 'rgb(255, 255, 255)', side: 'rgb(249, 249, 251)', text: 'rgb(28, 32, 36)', primary: '#3e63dd', on: 'rgb(255, 255, 255)', onText: 'rgb(62, 99, 221)', onIco: 'rgb(62, 99, 221)' },
+    cal: { appBg: 'rgb(255, 255, 255)', side: 'rgb(244, 245, 247)', text: 'rgb(7, 13, 14)', primary: '#111c27', on: 'rgb(17, 28, 39)', onText: 'rgb(255, 255, 255)', onIco: 'rgb(255, 255, 255)' },
+    violet: { appBg: 'rgb(252, 251, 249)', side: 'rgb(244, 241, 236)', text: 'rgb(33, 32, 28)', primary: '#6e56cf', on: 'rgb(255, 255, 255)', onText: 'rgb(110, 86, 207)', onIco: 'rgb(110, 86, 207)' },
+    teal: { appBg: 'rgb(247, 251, 250)', side: 'rgb(227, 243, 239)', text: 'rgb(13, 61, 56)', primary: '#0e8572', on: 'rgb(255, 255, 255)', onText: 'rgb(14, 133, 114)', onIco: 'rgb(14, 133, 114)' },
+  }
+  const themeOpts = await js("[...document.querySelectorAll('.theme-opt')].map(b=>b.dataset.themeId)")
+  expect(JSON.stringify(themeOpts) === JSON.stringify(['indigo', 'cal', 'violet', 'teal']), '设置页主题卡片不是四套: ' + JSON.stringify(themeOpts))
+  for (const [tid, exp] of Object.entries(themeExpect)) {
+    await js(`document.querySelector('.theme-opt[data-theme-id="${tid}"]').click()`); await sleep(450)
+    const got = await js("(()=>{const cs=e=>getComputedStyle(e);const app=document.querySelector('.app'),side=document.querySelector('.side'),nav=document.querySelector('.nav.on'),ico=document.querySelector('.nav.on .nav-ico'),opt=document.querySelector('.theme-opt.on'),card=document.querySelector('.theme-card');return {attr:document.documentElement.dataset.theme,appBg:cs(app).backgroundColor,side:cs(side).backgroundColor,text:cs(document.body).color,primary:cs(document.documentElement).getPropertyValue('--primary').trim(),onBg:cs(nav).backgroundColor,onText:cs(nav).color,onIco:cs(ico).color,active:opt?opt.dataset.themeId:'',cardBg:cs(card).backgroundColor}})()")
+    expect(got.attr === tid, '主题 ' + tid + ' 未写入 html[data-theme]: ' + JSON.stringify(got))
+    expect(got.appBg === exp.appBg, '主题 ' + tid + ' 页面底色不对: ' + got.appBg)
+    expect(got.side === exp.side, '主题 ' + tid + ' 侧栏底色不对: ' + got.side)
+    expect(got.text === exp.text, '主题 ' + tid + ' 文字色不对: ' + got.text)
+    expect(String(got.primary).toLowerCase() === exp.primary, '主题 ' + tid + ' 主色变量不对: ' + got.primary)
+    expect(got.onBg === exp.on && got.onText === exp.onText && got.onIco === exp.onIco, '主题 ' + tid + ' 侧栏选中态不对: ' + JSON.stringify(got))
+    expect(got.active === tid, '主题 ' + tid + ' 卡片未标记选中: ' + got.active)
+    expect(got.cardBg === 'rgb(255, 255, 255)', '主题 ' + tid + ' 卡片底色不对: ' + got.cardBg)
+  }
+  // 保存后离开设置页再回来仍生效（applyData 从 settings.theme 回读）；最后切回靛蓝恢复默认
+  await clickNav('App'); await sleep(350); await clickNav('设置 / 安全'); await sleep(500)
+  expect(await js("document.documentElement.dataset.theme") === 'teal', '切换页面后主题丢失')
+  await js("document.querySelector('.theme-opt[data-theme-id=\"indigo\"]').click()"); await sleep(450)
+  const backPal = await js("(()=>{const cs=e=>getComputedStyle(e);return {attr:document.documentElement.dataset.theme,bg:cs(document.querySelector('.app')).backgroundColor,on:cs(document.querySelector('.nav.on')).backgroundColor}})()")
+  expect(backPal.attr === 'indigo' && backPal.bg === 'rgb(255, 255, 255)' && backPal.on === 'rgb(255, 255, 255)', '切回靛蓝未恢复默认: ' + JSON.stringify(backPal))
+
   expect(!(await js("!!document.getElementById('pi-global-error')")), '出现全局错误弹框')
   for (const e of consoleErrors) fail('console error: ' + e)
   if (problems.length) finish(1, ['[render-check] FAIL', ...problems.map(p => '  - ' + p)])

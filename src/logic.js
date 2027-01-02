@@ -1053,3 +1053,21 @@ export function planAppImport(data, csvText) {
   created.email = [...createdSet.email]; created.payment = [...createdSet.payment]
   return { data: src, summary: { rowCount, willAdd: added.length, skipped, created, added } }
 }
+
+// 外观主题（2027-01-02）：四套整套配色，数值定义在 src/tokens.css 的 html[data-theme="…"]，
+// 这里只登记文案与预览色块；界面读 settings.theme，缺省/非法值回落 indigo。
+export const THEMES = [
+  { id: 'indigo', no: '①', name: '靛蓝', source: 'Radix Indigo', desc: '白底 · 冷灰侧栏 · 靛蓝主色',
+    swatch: { bg: '#FFFFFF', side: '#F9F9FB', border: '#E8E8EC', ink: '#1C2024', primary: '#3E63DD', onBg: '#FFFFFF', onBorder: '#E1E9FF' } },
+  { id: 'cal', no: '②', name: '墨白', source: 'cal.com', desc: '纯白底 · 墨色侧栏胶囊 · 黑白墨色',
+    swatch: { bg: '#FFFFFF', side: '#F4F5F7', border: '#E4E7EB', ink: '#070D0E', primary: '#111C27', onBg: '#111C27', onBorder: '#111C27' } },
+  { id: 'violet', no: '③', name: '紫砂', source: 'Radix Violet', desc: '暖砂纸底 · 暖沙侧栏 · 紫罗兰主色',
+    swatch: { bg: '#FCFBF9', side: '#F4F1EC', border: '#E9E4DD', ink: '#21201C', primary: '#6E56CF', onBg: '#FFFFFF', onBorder: '#E4DBFF' } },
+  { id: 'teal', no: '④', name: '青瓷', source: 'Radix Teal', desc: '浅青瓷底 · 青绿侧栏 · 深青主色',
+    swatch: { bg: '#F7FBFA', side: '#E3F3EF', border: '#D5EAE4', ink: '#0D3D38', primary: '#0E8572', onBg: '#FFFFFF', onBorder: '#BFE8DF' } },
+]
+export const DEFAULT_THEME = 'indigo'
+export function themeOf(data) {
+  const id = data?.settings?.theme
+  return THEMES.some(t => t.id === id) ? id : DEFAULT_THEME
+}

@@ -25,7 +25,8 @@ import { IDENTITY_META, LOGIN_METHODS,
   identityTypeOptions, searchIdentities, identityDetailLines, identityMeta, typeCodeOfInput, learnedFields, withLearnedFields, BASIC_INFO_TYPE, learnedBasicFields, cleanBasicFields, searchBasicInfo, clearSeedData, taxonomyOptions, documentTypeOptions, setTaxonomy, findDuplicateAccounts, unlockMode, nextTouchFailures, TOUCH_MAX_FAILURES,
   WECHAT_STATUSES, WECHAT_DEFAULTS, normalizeWechat, isLegacyIdentity, EMAIL_PROVIDERS, EMAIL_SOURCE_TYPES, EMAIL_DEFAULTS, normalizeEmail,
   PAYMENT_CHANNELS, paymentChannelOf, paymentBankIds, paymentChannelCounts, refLabel, APP_REGIONS, APP_COMPANIES, guessAppCompany,
-  appLinksOf, filterApps, appChannelSummary, dataTabsOf, filterDataTab, companyOf, phoneMonthlyTotal, bankLabel, digitsOnly, loadDemoData, planAppImport, buildAppImportTemplate } from './logic.js'
+  appLinksOf, filterApps, appChannelSummary, dataTabsOf, filterDataTab, companyOf, phoneMonthlyTotal, bankLabel, digitsOnly, loadDemoData, planAppImport, buildAppImportTemplate,
+  THEMES, DEFAULT_THEME, themeOf } from './logic.js'
 
 const page = ref('overview') // 只保留三页：overview 数据 / documents 证件 / settings 设置安全
 // 隔离骨架：status 先给默认值，通道失败也先进首页骨架，失败模块单独红字+重试
@@ -75,6 +76,33 @@ const appImportMsg = ref('') // 批量导入结果提示
 const docThumbs = ref({}), docBigPhoto = ref(null) // 缩略图/大图 dataUrl，锁定即清
 const dialog = ref(null) // {kind, ...}
 const logText = ref(''), updateMsg = ref(''), settingsMsg = ref('')
+// 外观主题（2027-01-02）：四套整套配色挂在 <html data-theme="…">，值随加密库 settings.theme 保存；
+// 解锁前先用上次缓存（localStorage）画壳，解锁后以库里的为准，保存失败自动回退。
+const themeId = ref(DEFAULT_THEME)
+function applyTheme(id) {
+  const t = THEMES.some(x => x.id === id) ? id : DEFAULT_THEME
+  themeId.value = t
+  try { document.documentElement.setAttribute('data-theme', t); localStorage.setItem('pi-theme', t) } catch {}
+}
+function initTheme() {
+  let cached = ''
+  try { cached = localStorage.getItem('pi-theme') || '' } catch {}
+  applyTheme(cached || DEFAULT_THEME)
+}
+function themePreviewStyle(t) {
+  const s = t.swatch || {}
+  return { '--tp-bg': s.bg, '--tp-side': s.side, '--tp-border': s.border, '--tp-ink': s.ink,
+    '--tp-primary': s.primary, '--tp-on-bg': s.onBg, '--tp-on-border': s.onBorder }
+}
+async function setTheme(id) {
+  const next = THEMES.find(x => x.id === id)
+  if (!next || !data.value || id === themeId.value) return
+  const prev = themeId.value
+  applyTheme(id) // 立即换色，不等落盘
+  const d = cloneData(); d.settings = { ...(d.settings || {}), theme: id }
+  if (!(await save(d))) { applyTheme(prev); settingsMsg.value = '主题保存失败，已恢复原主题'; return }
+  settingsMsg.value = `主题已切换：${next.no} ${next.name}（${next.source}）· 整页配色已更新`
+}
 let revealTimer = null, lockTimer = null
 
 const st = safeComputed('overview', () => data.value ? stats(data.value) : null, null)
@@ -441,6 +469,7 @@ function apiCall(name, promise, ms = 5000) {
 function applyData(raw) { lockedOverride.value = false
   const { data: next, errors } = normalizeAppData(raw)
   data.value = next
+  applyTheme(themeOf(next))
   for (const [k, v] of Object.entries(errors)) setModuleError(k === 'data' ? 'data' : k, v)
   if (!Object.keys(errors).length) setModuleError('data', '')
   if (!demoAutoChecked) { demoAutoChecked = true; queueMicrotask(autoApplyPendingDemo) }
@@ -515,7 +544,7 @@ watch([booting, statusKnown, data, unlockView], () => {
   autoTouchDoneEpisode = autoTouchEpisode
   touchIdUnlock()
 })
-onMounted(() => { enlargeWindow(); boot() })
+onMounted(() => { initTheme(); enlargeWindow(); boot() })
 onUnmounted(() => { clearTimeout(revealTimer); clearTimeout(lockTimer) })
 // 自动锁定由主进程从解锁起计时（默认4小时），点X隐藏不重置；界面不再按活动顺延
 
@@ -1129,7 +1158,20 @@ async function checkUpdate() {
         <div class="page-head"><button class="btn back-btn" @click="go('overview')">← 返回数据</button><h1 class="page-title">设置与安全</h1></div>
         <div v-if="settingsMsg" class="ok-line">{{ settingsMsg }}</div>
         <p v-if="!data" class="hint hint-warning">数据未解锁或加载失败，设置控件先显示，解锁后可用。</p>
-        <div class="card"><b class="t">安全</b>
+        <div class="card theme-card"><b class="t">外观主题</b>
+          <p class="hint">四套整套配色，换的是整页：页面底色、侧栏、卡片、描边、文字、主色、选中态一起换。点一下立即生效，随加密库保存。</p>
+          <div class="theme-grid">
+            <button v-for="t in THEMES" :key="t.id" type="button" class="theme-opt" :class="{ on: themeId === t.id }"
+              :data-theme-id="t.id" :disabled="!data" @click="setTheme(t.id)">
+              <span class="theme-prev" :style="themePreviewStyle(t)" aria-hidden="true">
+                <span class="tp-side"><i class="on"></i><i></i><i></i></span>
+                <span class="tp-main"><i class="l1"></i><i class="l2"></i><i class="pri"></i></span>
+              </span>
+              <span class="theme-opt-text"><b>{{ t.no }} {{ t.name }}<i>{{ t.source }}</i></b><small>{{ t.desc }}</small></span>
+              <span class="theme-check" aria-hidden="true">✓</span>
+            </button>
+          </div></div>
+        <div class="card" style="margin-top:10px"><b class="t">安全</b>
           <button class="btn" :disabled="!data" @click="dialog = { kind: 'change-pw' }">修改主密码</button>
           <label>自动锁定：<select :disabled="!data" :value="data?.settings?.lockMinutes ?? 240" @change="setLockMinutes($event.target.value)">
             <option :value="60">1小时</option><option :value="120">2小时</option><option :value="240">4小时</option>
@@ -1389,9 +1431,9 @@ async function checkUpdate() {
 </template>
 
 <style>
-/* MyInfo 视觉（2027-01-02 v5 晨白 · 亮色重做）：纯白内容区 + 淡靛蓝侧栏 + 白色圆角卡片（细描边 + 柔影）、
-   靛蓝渐变主按钮、青绿状态点、App 字母头像、白色弹框。
-   全亮色；颜色/字号/圆角全部引用 src/tokens.css 变量。 */
+/* MyInfo 视觉（2027-01-02 v7 四套主题）：配色不再写死，整套颜色/描边/光晕/选中态都在 src/tokens.css，
+   由 <html data-theme="indigo|cal|violet|teal"> 切换；内容区、侧栏、卡片、弹框全引用变量，整页同步换。
+   结构：侧栏 + 白色圆角卡片（细描边 + 柔影）+ 主色渐变按钮 + 字母头像 + 弹框。 */
 * { box-sizing: border-box; font-family: var(--font); }
 html, body { height: 100%; overflow: hidden; }
 body { margin: 0; color: var(--text); background: var(--bg); font-size: var(--fs-body); line-height: 1.6;
@@ -1430,7 +1472,7 @@ button, input, select { font-family: var(--font); }
 .nav.on { background: var(--nav-on-bg); border-color: var(--nav-on-border); color: var(--nav-on-text); font-weight: 600;
   box-shadow: var(--nav-on-shadow); }
 .nav-ico { width: 17px; height: 17px; flex: none; opacity: .72; }
-.nav.on .nav-ico { opacity: 1; color: var(--primary); }
+.nav.on .nav-ico { opacity: 1; color: var(--nav-on-ico, var(--primary)); }
 .side-foot { margin-top: auto; padding: 14px 8px 0; display: flex; align-items: center; gap: 7px;
   border-top: 1px solid var(--border); color: var(--faint); font-size: 11px; letter-spacing: .01em; white-space: nowrap; }
 .side-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--success);
@@ -1457,6 +1499,36 @@ button, input, select { font-family: var(--font); }
 .card label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-small); color: var(--text-2);
   vertical-align: middle; margin-right: 12px; }
 .card > .btn { margin-top: 4px; }
+
+/* 设置页 · 外观主题：四套整页配色卡片（左侧迷你页面预览由主题色块实时拼出） */
+.theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+@media (max-width: 1120px) { .theme-grid { grid-template-columns: 1fr; } }
+.theme-opt { display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; font: inherit;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); color: var(--text); cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, background .15s, transform .05s; }
+.theme-opt:hover:not(:disabled) { border-color: var(--border-strong); background: var(--fill-1); }
+.theme-opt:active:not(:disabled) { transform: translateY(1px); }
+.theme-opt.on { border-color: var(--primary); background: var(--surface); box-shadow: var(--ring); }
+.theme-opt:disabled { opacity: .55; cursor: default; }
+.theme-opt-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.theme-opt-text b { font-size: var(--fs-body); font-weight: 600; color: var(--text); line-height: 1.45; white-space: nowrap; }
+.theme-opt-text b i { font-style: normal; font-weight: 500; font-size: 11px; color: var(--muted); margin-left: 5px; }
+.theme-opt-text small { font-size: var(--fs-caption); color: var(--muted); line-height: 1.5; }
+.theme-check { width: 22px; height: 22px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: transparent; border: 1.5px solid var(--border-strong); background: var(--surface); }
+.theme-opt.on .theme-check { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
+.theme-prev { flex: none; width: 86px; height: 56px; border-radius: 9px; overflow: hidden; display: flex;
+  border: 1px solid var(--tp-border, var(--border)); background: var(--tp-bg, #FFFFFF); }
+.tp-side { width: 26px; flex: none; background: var(--tp-side, #F5F5F5); border-right: 1px solid var(--tp-border, #E5E5E5);
+  padding: 7px 4px; display: flex; flex-direction: column; gap: 4px; }
+.tp-side i { display: block; height: 4px; border-radius: 2px; background: var(--tp-ink, #333333); opacity: .22; }
+.tp-side i.on { height: 11px; border-radius: 4px; opacity: 1; background: var(--tp-on-bg, #FFFFFF);
+  border: 1px solid var(--tp-on-border, transparent); }
+.tp-main { flex: 1; min-width: 0; padding: 9px 7px 8px; display: flex; flex-direction: column; gap: 5px; }
+.tp-main i { display: block; height: 4px; border-radius: 2px; background: var(--tp-ink, #333333); }
+.tp-main i.l1 { width: 62%; opacity: .85; height: 6px; }
+.tp-main i.l2 { width: 92%; opacity: .26; }
+.tp-main i.pri { margin-top: auto; width: 36px; height: 10px; border-radius: 4px; opacity: 1; background: var(--tp-primary, #3E63DD); }
 .pair-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-card); }
 .big { font-family: var(--font-display); font-size: var(--fs-number); line-height: 1.2; font-weight: 700; color: var(--primary); margin: 6px 0; }
 .red { color: var(--error); }
@@ -1667,6 +1739,6 @@ table.doc-table td:last-child { white-space: nowrap; width: 176px; }
 .lock-title { font-family: var(--font-display); font-size: 20px; font-weight: 700; color: var(--text); margin: 10px 0 4px; letter-spacing: -.01em; }
 .fingerprint-icon { display: flex; align-items: center; justify-content: center; width: 78px; height: 78px; margin: 0 auto 12px;
   border-radius: 24px; color: var(--primary); background: var(--primary-soft); border: 1px solid var(--primary-border);
-  box-shadow: 0 10px 28px rgba(79, 91, 232, .22); }
+  box-shadow: var(--brand-shadow); }
 .fingerprint-icon svg { width: 40px; height: 40px; }
 </style>

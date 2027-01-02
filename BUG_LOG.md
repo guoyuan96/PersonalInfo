@@ -178,3 +178,18 @@
 - 2027-01-02 12:16 设置页新增「载入假数据」（15 个国内 App + 13 条持有物，可一键清空），修复用户看不到演示假数据；单测 43/43、渲染自检 20 组 PASS；重新打包覆盖桌面 App 并同步热更新。
 - 2027-01-02 12:00 重新打包 macOS（dmg 94M / zip 91M，含最新国内 App 资料整理界面），覆盖桌面 MyInfo.app 并启动验证运行；同步热更新目录。
 - 2027-01-02 03:20 修复设置页「打开数据目录」点击抛 TypeError（模板里 window.api 改为 openDataDir 方法），补单测回归；渲染自检扩到 19 组全功能假数据流程并 PASS（单测 42/42），自检不再残留 /tmp 临时目录，热更新已同步。
+
+## 2027-01-02 四套整页主题（靛蓝/墨白/紫砂/青瓷）全部做进正式版可随时切换 #主题 #四套主题 #整页配色 #视觉 #Radix #cal.com #打包
+- 反馈：用户要求 ①②③④ 都设为正式主题、随便切换都能用，并指出「设计不是只调按钮颜色，是整页从左侧菜单栏到右侧一体化的」。
+- tokens.css：:root 保留 ① 靛蓝（Radix Indigo + Slate）；新增 `html[data-theme="cal"]` ② 墨白（cal.com 黑白墨：白底 + 冷灰侧栏 #F4F5F7 + 主色 #111C27 + 侧栏选中墨色实心胶囊白字白图标 + 中性描边 + 取消彩色晕染）；`html[data-theme="violet"]` ③ 紫砂（Radix Violet + Sand：暖砂纸底 #FCFBF9 + 暖沙侧栏 #F4F1EC + 暖棕黑文字 #21201C + 描边 #E9E4DD + 紫罗兰 #6E56CF + 暖色阴影）；`html[data-theme="teal"]` ④ 青瓷（Radix Teal + Cyan：浅青瓷底 #F7FBFA + 青绿侧栏 #E3F3EF + 深青文字 #0D3D38 + 深青主色 #0E8572）。每套都覆盖 --bg/--surface/--sidebar/--fill-*/--border*/--text*/--primary*/--btn-grad/--nav-*/--shadow*/--overlay/--glow*/--lock-* 等整页变量；新增 --nav-on-ico 让选中态图标随主题变（墨白为白图标）。
+- logic.js：新增 THEMES（四套 id/no/name/source/desc/swatch）、DEFAULT_THEME、themeOf(data)（缺省/非法值回落 indigo）。
+- App.vue：设置页顶部新增「外观主题」卡片（四张带迷你整页预览的选项，选中打勾 + 焦点环）；applyTheme 写 html[data-theme] 并缓存 localStorage `pi-theme`（解锁前先按缓存画壳），applyData 按 settings.theme 回读，setTheme 立即换色再保存、保存失败自动回退并提示；themePreviewStyle 用各主题色块实时拼预览；导航选中图标改用 var(--nav-on-ico)；指纹图标硬编码阴影改 var(--brand-shadow)。
+- 预览页：myinfo-ui-preview.html 同步四套数值（从 tokens.css 原样拷贝）、设置页主题卡片、底部条改名「主题 · 整页配色」，两处联动。
+- 测试：单测 47/47（新增主题测试：四套齐全/色块格式/互不相同/themeOf 回落/normalize 保留/tokens 每套整页变量齐全且侧栏主色与色块一致/cal 选中态墨色胶囊/App 关键符号）；无头自检 23 组 PASS（新增 T 组逐套断言 html[data-theme]、页面底色、侧栏底色、文字色、主色变量、选中态背景/文字/图标、卡片底色、选中标记，切页回来保持、切回靛蓝恢复）；预览页无头检查四套切换联动正常、console error 0。
+- 打包：`npx vite build` + `electron-builder --mac --arm64 --publish never`，ditto 覆盖 ~/Desktop/MyInfo.app，同步热更新目录（先删旧 assets），重启桌面 App，error.log 无新错误。
+
+## 更新日志
+- 2027-01-02 17:55 四套整页主题（靛蓝/墨白/紫砂/青瓷）全部做进正式版：设置页「外观主题」随时切换，整页从侧栏到卡片/文字/选中态一起换，随加密库保存；单测 47/47、自检 23 组 PASS；重新打包覆盖桌面并同步热更新。
+- 2027-01-02 17:40（补记）开源参考配色：tokens 改用 Radix Indigo + Slate（#3E63DD/#1C2024/#F9F9FB），预览页给四套开源配色；单测 46/46、自检 22 组。
+- 2027-01-02 16:40（补记）废弃深色改全亮「晨白」，App.vue 颜色全部变量化；单测 46/46、自检 22 组。
+- 2027-01-02 13:45（补记）整体重设计为「午夜墨蓝」深色 UI（后被用户否决废弃）；单测 46/46、自检 22 组。

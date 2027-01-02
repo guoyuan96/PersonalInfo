@@ -953,3 +953,46 @@ test('批量导入 App：界面入口/预览弹框/主进程通道齐全', async
   assert.ok(main.includes("'pi:pick-import-csv'") && main.includes("'pi:save-import-template'"), '主进程缺批量导入通道')
   assert.ok(preload.includes('pickImportCsv') && preload.includes('saveImportTemplate'), 'preload 未暴露批量导入通道')
 })
+
+test('外观主题：四套整页配色都可切换，settings.theme 存取/回落正确，tokens 含四套选择器', async () => {
+  const fs = await import('node:fs')
+  const L = await import('../src/logic.js')
+  const read = f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')
+  // 四套主题：id / 文案 / 预览色块齐全，①=默认
+  assert.deepEqual(L.THEMES.map(t => t.id), ['indigo', 'cal', 'violet', 'teal'])
+  assert.deepEqual(L.THEMES.map(t => t.no), ['①', '②', '③', '④'])
+  assert.equal(L.DEFAULT_THEME, 'indigo')
+  for (const t of L.THEMES) {
+    for (const k of ['name', 'source', 'desc']) assert.ok(t[k] && typeof t[k] === 'string', t.id + ' 缺 ' + k)
+    for (const k of ['bg', 'side', 'border', 'ink', 'primary', 'onBg', 'onBorder']) assert.ok(/^#[0-9A-Fa-f]{6}$/.test(t.swatch[k]), t.id + ' swatch.' + k)
+  }
+  // 四套主题的页面底色/侧栏/主色互不相同（不是只换按钮颜色）
+  assert.equal(new Set(L.THEMES.map(t => t.swatch.bg + t.swatch.side + t.swatch.primary + t.swatch.ink)).size, 4)
+  // 读取：有效值照用，缺省/非法值回落 indigo；settings 经归一化后不丢 theme
+  assert.equal(L.themeOf({ settings: { theme: 'cal' } }), 'cal')
+  assert.equal(L.themeOf({ settings: { theme: 'violet' } }), 'violet')
+  assert.equal(L.themeOf({ settings: { theme: 'teal' } }), 'teal')
+  assert.equal(L.themeOf({ settings: {} }), 'indigo')
+  assert.equal(L.themeOf({ settings: { theme: 'nope' } }), 'indigo')
+  assert.equal(L.themeOf(null), 'indigo')
+  const norm = L.normalizeAppData({ accounts: [], identities: [], bindings: [], documents: [], settings: { theme: 'teal', lockMinutes: 120 } })
+  assert.equal(norm.data.settings.theme, 'teal')
+  assert.equal(L.themeOf(norm.data), 'teal')
+  // tokens.css：默认 :root（靛蓝）+ 三套 html[data-theme] 覆盖，每套都改整页多项变量（底色/侧栏/卡片底/描边/文字/主色/选中态/阴影）
+  const tokens = read('../src/tokens.css'), app = read('../src/App.vue')
+  for (const sel of ['html[data-theme="cal"]', 'html[data-theme="violet"]', 'html[data-theme="teal"]'])
+    assert.ok(tokens.includes(sel), '缺主题选择器 ' + sel)
+  const blockOf = id => tokens.slice(tokens.indexOf('html[data-theme="' + id + '"]')).split('\n}')[0]
+  for (const t of L.THEMES.slice(1)) {
+    const blk = blockOf(t.id)
+    for (const v of ['--bg:', '--surface:', '--sidebar:', '--border:', '--text:', '--primary:', '--nav-on-bg:', '--nav-on-text:', '--nav-on-ico:', '--glow-1:', '--shadow-card:', '--lock-overlay:', '--dialog-bg:'])
+      assert.ok(blk.includes(v), t.id + ' 主题缺变量 ' + v)
+    assert.ok(tokens.includes('--sidebar: ' + t.swatch.side), t.id + ' 侧栏色与预览色块不一致')
+    assert.ok(tokens.includes('--primary: ' + t.swatch.primary), t.id + ' 主色与预览色块不一致')
+  }
+  // 墨白主题：选中态是墨色实心胶囊（白字白图标），其余主题是白底主色字
+  assert.ok(blockOf('cal').includes('--nav-on-bg: #111C27') && blockOf('cal').includes('--nav-on-text: #FFFFFF') && blockOf('cal').includes('--nav-on-ico: #FFFFFF'))
+  // 界面：设置页主题卡片、切换函数、保存 settings.theme、解锁前缓存、导航图标跟随主题
+  for (const m of ['外观主题', 'theme-opt', 'themePreviewStyle', 'setTheme(t.id)', 'themeId === t.id', 'theme: id', 'applyTheme(themeOf(next))', 'pi-theme', 'var(--nav-on-ico'])
+    assert.ok(app.includes(m), 'App.vue 缺主题相关：' + m)
+})

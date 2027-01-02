@@ -274,3 +274,14 @@ Muse 生成的 pdf/md/图片全部保存到桌面 `~/Desktop/AppProject/Muse/账
 - 参考来源：Radix Colors 3.0（12 阶色板，1–2 页面底 / 3–5 组件底 / 6–8 描边 / 9–10 实心强调 / 11–12 文字）与 cal.com 的浅色 token（白底 + 近黑品牌色 + 三层灰阶描边 + 四级文字）。
 - 正式版采用 Radix Indigo + Slate：主色 #3E63DD、文字 #1C2024/#60646C/#80838D、描边 #E8E8EC/#D9D9E0、侧栏 #F9F9FB、点缀 #12A594。
 - 预览页 `myinfo-ui-preview.html` 底部可切四套：① Radix 靛蓝 ② Cal.com 黑白 ③ Radix 紫·沙 ④ Radix 青·清透。
+
+## 四套整页主题 · 正式版随时切换（2027-01-02 17:55）
+- 四套整套配色全部做进正式版：设置页顶部「外观主题」卡片随时点选，点一下立即生效并随加密库保存（`settings.theme`）；解锁前用上次缓存（localStorage `pi-theme`）画壳，非法/缺失值回落 ①。
+- 换的是整页，不是只换按钮：页面底色与晕染、侧栏底色/描边/选中态、卡片底与阴影、三级文字、描边、主色/渐变按钮/焦点环、标签页、勾选项、弹框遮罩、锁定遮罩、滚动条一起换。
+  - ① 靛蓝 · Radix Indigo + Slate（默认）：白底 #FFFFFF、冷灰侧栏 #F9F9FB、主色 #3E63DD、选中态白底靛蓝字。
+  - ② 墨白 · cal.com：白底、冷灰侧栏 #F4F5F7、主色 #111C27、选中态墨色实心胶囊白字白图标、去彩色晕染。
+  - ③ 紫砂 · Radix Violet + Sand：暖砂纸底 #FCFBF9、暖沙侧栏 #F4F1EC、暖棕黑文字 #21201C、描边 #E9E4DD、主色 #6E56CF。
+  - ④ 青瓷 · Radix Teal + Cyan：浅青瓷底 #F7FBFA、青绿侧栏 #E3F3EF、深青文字 #0D3D38、主色 #0E8572。
+- 主题定义：`src/tokens.css` 的 `:root`（①）与 `html[data-theme="cal|violet|teal"]`；`logic.js` 的 `THEMES / DEFAULT_THEME / themeOf`；`App.vue` 的 `applyTheme / initTheme / setTheme` 与预览色块。
+- 预览页 `myinfo-ui-preview.html` 同步：底部主题条与设置页主题卡片联动，数值与正式版同源。
+- 测试：单测 47/47；无头自检 23 组 PASS（新增 T 组：四套逐一切换校验页面底/侧栏/文字/主色/选中态/卡片底/选中标记，切页回读保持，切回默认恢复）；预览页无头检查四套切换 0 报错。

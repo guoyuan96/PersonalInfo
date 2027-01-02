@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld('api', {
   getPhoto: (docId, index) => ipcRenderer.invoke('pi:get-photo', { docId, index }),
   choosePhotoDir: () => ipcRenderer.invoke('pi:choose-photo-dir'),
   clientError: (a) => ipcRenderer.invoke('pi:client-error', a),
+  demoConsume: () => ipcRenderer.invoke('pi:demo-consume'),
   onLocked: (cb) => ipcRenderer.on('pi:locked', () => cb()),
 })

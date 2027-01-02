@@ -43,7 +43,8 @@ function stubPreload(mode = 'normal') {
 const { contextBridge } = require('electron')
 const V = require(${JSON.stringify(path.join(ROOT, 'vault.cjs'))})
 const MODE = ${JSON.stringify(mode)}
-let data = (MODE === 'empty' || MODE === 'setup') ? ${empty} : ${seed}
+let data = (MODE === 'empty' || MODE === 'setup' || MODE === 'demo-auto') ? ${empty} : ${seed}
+let demoPending = MODE === 'demo-auto'
 let locked = MODE === 'setup' || MODE.indexOf('locked-') === 0
 let hasVault = MODE !== 'setup'
 let master = 'master-123'
@@ -100,6 +101,7 @@ contextBridge.exposeInMainWorld('api', {
     if (updateCalls === 2) return { ok: true, status: 'ok', latest: '9.9.9' }
     return { ok: true, status: 'ok', latest: '1.0.0' } },
   clientError: async () => ({ ok: true }),
+  demoConsume: async () => { const p = demoPending; demoPending = false; return { ok: true, pending: p } },
 })`)
   return file
 }
@@ -177,7 +179,7 @@ app.whenReady().then(async () => {
   expect(winSize[0] > 980, '窗口未放大，仍 ' + winSize.join('x'))
   expect(sb && sb.ox === 'scroll' && sb.oy === 'scroll', '.main overflow 不是 scroll: ' + JSON.stringify(sb))
   const palette = await js("(()=>{const b=getComputedStyle(document.body);const btn=document.querySelector('.btn.pri');return {color:b.color,bg:b.backgroundColor,btnBg:btn?getComputedStyle(btn).backgroundColor:''}})()")
-  expect(palette.bg === 'rgb(245, 247, 246)' && palette.color === 'rgb(38, 50, 56)', '不是清灰松石风格 ' + JSON.stringify(palette))
+  expect(palette.bg === 'rgb(243, 244, 248)' && palette.color === 'rgb(27, 31, 42)', '不是新浅色主题 ' + JSON.stringify(palette))
 
   // 侧栏四页 + 数据页标签
   const navs = await js("[...document.querySelectorAll('.nav')].map(e=>e.innerText.trim())")
@@ -933,6 +935,26 @@ app.whenReady().then(async () => {
   const demoTabs2 = await Q.js("[...document.querySelectorAll('.data-tab')].map(e=>e.innerText.replace(/\\s+/g,' ').trim())")
   expect(demoTabs2.join('|') === '手机号0|微信0|邮箱0|银行卡0|支付方式0|其他0', '清空假数据后数据页计数不对: ' + JSON.stringify(demoTabs2))
   qw.destroy()
+
+  // ---- R. 解锁后自动写入假数据：demo.pending 标记 → 直接改真实库，无需手动点「载入假数据」 ----
+  group('R 解锁后自动写入假数据：demo.pending 标记 → 自动落库并跳到 App 页，不重复写入')
+  const rw = await openWin('demo-auto', 1500)
+  const R = makeApi(rw)
+  const autoNav = await R.js("document.querySelector('.nav.on')?.innerText.trim() || ''")
+  expect(autoNav === 'App', '自动写入假数据后没有跳到 App 页，实际: ' + autoNav)
+  const autoTxt = await R.text()
+  expect(autoTxt.includes('共 15 个 App；微信支付 13 个 · 支付宝 13 个 · 银行卡 6 个'), '自动写入假数据后 App 统计不对: ' + autoTxt.slice(0, 420))
+  const autoRows = await R.js("[...document.querySelectorAll('.app-table tbody tr.app-row')].map(r=>r.querySelector('.app-name')?.innerText||'')")
+  expect(autoRows.length === 10 && autoRows.includes('美团') && autoRows.includes('微信') && autoRows.includes('支付宝'), '自动写入假数据第一页不对: ' + JSON.stringify(autoRows))
+  await R.clickNav('数据'); await sleep(450)
+  const autoTabs = await R.js("[...document.querySelectorAll('.data-tab')].map(e=>e.innerText.replace(/\\s+/g,' ').trim())")
+  expect(autoTabs.join('|') === '手机号3|微信2|邮箱2|银行卡3|支付方式3|其他0', '自动写入假数据后数据页计数不对: ' + JSON.stringify(autoTabs))
+  await R.clickNav('证件'); await sleep(900)
+  expect((await R.text()).includes('共 5 件'), '自动写入假数据后证件数不对: ' + (await R.text()).slice(0, 200))
+  // 消费标记后再保存/切页不重复叠加（仍 15 个 App）
+  await R.clickNav('App'); await sleep(450)
+  expect((await R.text()).includes('共 15 个 App') && !(await R.text()).includes('共 30 个 App'), '自动写入假数据重复叠加')
+  rw.destroy()
 
   expect(!(await js("!!document.getElementById('pi-global-error')")), '出现全局错误弹框')
   for (const e of consoleErrors) fail('console error: ' + e)

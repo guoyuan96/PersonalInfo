@@ -1,46 +1,51 @@
-/* UI 素材库 · 第二套风格「清灰松石」设计变量
-   桌面 App 与网站通用。新项目复制本文件，页面只引用变量，不写裸色值、裸字号。 */
+/* MyInfo 设计变量（2027-01-02 重做）：清爽的浅色 macOS 风格 —— 中性灰蓝底 + 纯白卡片 + 单一亮蓝强调色。
+   页面只引用变量，不写裸色值、不写裸字号。 */
 :root {
   /* 配色 */
-  --bg: #F5F7F6;
+  --bg: #F3F4F8;
   --surface: #FFFFFF;
-  --sidebar: #E7ECEA;
-  --primary: #176B63;
-  --primary-hover: #12564F;
-  --accent: #5B7A72;
-  --text: #263238;
-  --muted: #6B767D;
-  --border: #D5DDDA;
-  --success: #2E7D4F;
-  --warning: #9A6A1F;
-  --error: #B3261E;
-  --scroll-thumb: #A9B8B3;
-  --shadow: 0 2px 10px rgba(38, 50, 56, .08);
-  --overlay: rgba(38, 50, 56, .45);
+  --surface-2: #F7F8FB;
+  --sidebar: #ECEFF5;
+  --primary: #2F6BED;
+  --primary-hover: #2557CC;
+  --primary-soft: #EAF1FF;
+  --accent: #2F6BED;
+  --text: #1B1F2A;
+  --text-2: #475069;
+  --muted: #7C869B;
+  --border: #E3E7EF;
+  --border-strong: #D3D9E5;
+  --success: #1B9A5B;
+  --warning: #C27A12;
+  --error: #DC3F36;
+  --error-soft: #FEF1F0;
+  --scroll-thumb: #C2C9D8;
+  --shadow: 0 1px 2px rgba(22, 30, 54, .04), 0 6px 18px rgba(22, 30, 54, .05);
+  --shadow-pop: 0 24px 60px rgba(15, 23, 42, .22), 0 4px 14px rgba(15, 23, 42, .10);
+  --overlay: rgba(18, 24, 40, .40);
 
-  /* 字体 */
-  --font: "PingFang SC", "Microsoft YaHei", "微软雅黑",
-    "Noto Sans CJK SC", "Source Han Sans SC",
-    -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* 字体：macOS 系统西文字体 + 苹方中文；数字等宽 */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --fs-caption: 12px;
-  --fs-small: 14px;
-  --fs-body: 16px;
-  --fs-title: 19px;
-  --fs-heading: 24px;
-  --fs-number: 36px;
+  --fs-small: 13px;
+  --fs-body: 14px;
+  --fs-title: 16px;
+  --fs-heading: 22px;
+  --fs-number: 32px;
 
   /* 间距与圆角 */
-  --gap-card: 18px;
-  --gap-block: 32px;
-  --page-pad: 28px;
-  --radius-control: 10px;
+  --gap-card: 16px;
+  --gap-block: 28px;
+  --page-pad: 30px;
+  --radius-control: 9px;
   --radius-card: 14px;
-  --radius-dialog: 16px;
+  --radius-dialog: 18px;
 
   /* 布局 */
-  --sidebar-w: 208px;
-  --topbar-h: 56px;
-  --content-max: 1200px;
+  --sidebar-w: 224px;
+  --topbar-h: 52px;
+  --content-max: 1180px;
 }
 
 body {
@@ -49,76 +54,6 @@ body {
   color: var(--text);
   font-family: var(--font);
   font-size: var(--fs-body);
-  line-height: 1.65;
+  line-height: 1.6;
   font-variant-numeric: tabular-nums;
 }
-
-/* 按钮 */
-.btn {
-  font: inherit; font-size: var(--fs-body); font-weight: 600;
-  padding: 10px 20px; border-radius: var(--radius-control);
-  border: 1px solid transparent; cursor: pointer; background: none;
-  transition: background .15s, transform .05s;
-}
-.btn:active { transform: translateY(1px); }
-.btn:disabled { opacity: .45; cursor: default; }
-.btn-primary { background: var(--primary); color: #FFFFFF; }
-.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
-.btn-secondary:hover:not(:disabled) { background: var(--sidebar); }
-.btn-danger { background: var(--surface); color: var(--error); border-color: var(--error); }
-.btn-danger:hover:not(:disabled) { background: #FDECEA; }
-
-/* 切换按钮组 */
-.switch-group { display: flex; gap: 8px; flex-wrap: wrap; }
-.switch-group .btn { padding: 8px 16px; }
-.switch-group .btn[aria-pressed="true"] { background: var(--primary); color: #FFFFFF; border-color: var(--primary); }
-.switch-group .count { font-size: var(--fs-caption); opacity: .85; margin-left: 6px; }
-
-/* 卡片与栅格：一行 2–3 个自适应 */
-.card-grid { display: grid; gap: var(--gap-card); grid-template-columns: repeat(2, 1fr); }
-@media (min-width: 1120px) { .card-grid { grid-template-columns: repeat(3, 1fr); } }
-.card {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius-card); padding: 20px; box-shadow: var(--shadow);
-}
-.card h3 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 600; line-height: 1.4; }
-.card .muted { color: var(--muted); font-size: var(--fs-small); }
-.big-number { font-size: var(--fs-number); font-weight: 700; line-height: 1.2; }
-
-/* 表单 */
-.field label { display: block; font-size: var(--fs-small); margin-bottom: 6px; }
-.field input, .field select, .field textarea {
-  font: inherit; width: 100%; box-sizing: border-box; height: 42px;
-  padding: 0 12px; background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: var(--radius-control); outline: none;
-}
-.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--primary); }
-.field .error-text { color: var(--error); font-size: var(--fs-small); margin-top: 6px; }
-
-/* 表格 */
-table { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
-th { background: var(--sidebar); font-weight: 600; text-align: left; padding: 10px 12px; }
-th, td { border: 1px solid var(--border); } td { padding: 10px 12px; }
-td.num, th.num { text-align: right; }
-
-/* 徽章与开关 */
-.badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
-  background: var(--sidebar); color: var(--text); font-size: var(--fs-caption); }
-.badge-count { background: var(--primary); color: #FFFFFF; }
-.switch { width: 46px; height: 28px; border-radius: 999px; background: var(--border);
-  position: relative; cursor: pointer; border: none; padding: 0; }
-.switch::after { content: ""; position: absolute; top: 3px; left: 3px;
-  width: 22px; height: 22px; border-radius: 50%; background: var(--surface);
-  transition: left .15s; }
-.switch[aria-checked="true"] { background: var(--accent); }
-.switch[aria-checked="true"]::after { left: 21px; }
-
-/* 空状态 */
-.empty { text-align: center; padding: 48px 24px; color: var(--muted); }
-.empty p { margin: 12px 0 20px; }
-
-/* 滚动条常显 */
-::-webkit-scrollbar { width: 12px; height: 12px; }
-::-webkit-scrollbar-track { background: var(--sidebar); }
-::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 6px; }

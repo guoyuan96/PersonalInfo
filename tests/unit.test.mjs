@@ -656,7 +656,7 @@ test('页面结构：数据（手机号/微信/邮箱/银行卡/支付方式/其
   assert.equal(searchBasicInfo(d, '中国移动').length, 1) // 字段值可搜
   assert.equal(searchBasicInfo(d, '139').length, 1)
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  const navs = [...app.matchAll(/class="nav"[^>]*>([^<]+)<\/div>/g)].map(m => m[1].trim())
+  const navs = [...app.matchAll(/<div class="nav"[\s\S]*?<span>([^<]+)<\/span><\/div>/g)].map(m => m[1].trim())
   assert.deepEqual(navs, ['数据', 'App', '证件', '设置 / 安全'])
   for (const m of ['data-tabs', 'openDataAdd', 'openWechatForm', 'openEmailForm', 'openBankForm', 'openPaymentForm',
     'openAppForm', 'saveAppForm', 'app-table', 'deleteIdentityItem', 'deleteAppItem',
@@ -700,7 +700,7 @@ test('解锁页：锁定模糊遮罩、自动指纹、取消不计数、不匹�
   assert.equal(unlockMode({ touchEnabled: true, touchOk: true, touchFailures: 0, usePassword: true }), 'password') // 随时改用主密码
   const fs = await import('node:fs')
   const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  for (const m of ['lock-overlay', 'locked-blur', 'backdrop-filter: blur(18px)', 'filter: blur(14px)',
+  for (const m of ['lock-overlay', 'locked-blur', 'backdrop-filter: blur(20px)', 'filter: blur(14px)',
     "unlockView === 'fingerprint'", '按指纹解锁', '按指纹重试', '改用主密码', '改用指纹解锁', '已取消指纹验证，不计失败次数', '指纹不匹配3次，请输入主密码', '主密码解锁后指纹保持开启',
     'autoTouchDoneEpisode', 'touchFailures.value = nextTouchFailures(touchFailures.value, r.code)', 'useMasterPassword'])
     assert.ok(app.includes(m), m)
@@ -854,4 +854,21 @@ test('载入国内 App 假数据：15 个 App + 持有物、可校验、不覆�
   assert.deepEqual(vault.validateData(c.data), [])
   // 清空后证件分类仍保留默认列表（身份证/护照/驾照/学生证/学历证）
   assert.deepEqual(L.documentTypeOptions(c.data).slice(0, 5).map(t => t.name), ['身份证', '护照', '驾照', '学生证', '学历证'])
+})
+
+
+test('假数据直接写入：main/preload 的 demo 标记通道 + 界面解锁后自动并入演示数据', async () => {
+  const fs = await import('node:fs')
+  const read = f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')
+  const main = read('../main.js'), preload = read('../preload.js'), app = read('../src/App.vue'), seed = read('../scripts/seed-demo.cjs')
+  assert.ok(main.includes("'pi:demo-consume'") && main.includes('demo.pending') && main.includes('unlinkSync'), '主进程缺 demo.pending 消费通道')
+  assert.ok(preload.includes('demoConsume') && preload.includes("'pi:demo-consume'"), 'preload 未暴露 demoConsume')
+  for (const m of ['autoApplyPendingDemo', 'demoConsume', 'demoAutoChecked', 'loadDemoData(cloneData())', 'queueMicrotask(autoApplyPendingDemo)'])
+    assert.ok(app.includes(m), m)
+  assert.ok(seed.includes('demo.pending'), 'seed-demo 脚本未写标记')
+  // 新视觉主题：浅色 macOS 风（新 token 已生效，旧清灰松石配色已移除）
+  const tokens = read('../src/tokens.css')
+  for (const m of ['#F3F4F8', '#2F6BED', 'PingFang SC', '-apple-system', '--font-display'])
+    assert.ok(tokens.includes(m), m)
+  assert.ok(!tokens.includes('#176B63') && !app.includes('#176B63'), '旧清灰松石主色仍在')
 })

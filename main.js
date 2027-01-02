@@ -274,3 +274,9 @@ ipcMain.handle('pi:choose-photo-dir', async () => {
   } catch (e) { logError('choose-photo-dir', e.message); return fail(e) }
 })
 ipcMain.handle('pi:client-error', (_e, a) => { logError('renderer:' + (a?.source || ''), a?.message || ''); return { ok: true } })
+// 直接修改假数据：数据目录放 demo.pending 标记，下次解锁后界面自动把国内 App 演示数据写进真实库（一次性）
+ipcMain.handle('pi:demo-consume', () => {
+  const f = path.join(dataDir(), 'demo.pending')
+  try { if (fs.existsSync(f)) { fs.unlinkSync(f); return { ok: true, pending: true } } } catch {}
+  return { ok: true, pending: false }
+})

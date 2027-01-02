@@ -580,6 +580,92 @@ export function clearSeedData(data) {
     identities:before.identities-d.identities.length, documents:before.documents-d.documents.length } }
 }
 
+// 载入国内 App 演示假数据（2027-01-02）：15 个常用国内 App + 3 手机号 / 2 微信 / 2 邮箱 / 3 银行卡 / 3 支付方式。
+// 全部 id 带 seed-，只用于界面演示；用户真实数据保留不动；重复载入先替换旧假数据不叠加；可用 clearSeedData 一键清空。
+export function loadDemoData(data) {
+  const d = JSON.parse(JSON.stringify(data || {}))
+  for (const k of ['accounts', 'identities', 'bindings', 'documents']) if (!Array.isArray(d[k])) d[k] = []
+  d.settings = { lockMinutes: 240, photoDir: '', ...(d.settings || {}) }
+  const oldIds = new Set([...d.accounts, ...d.identities].filter(isSeedItem).map(x => x.id))
+  d.accounts = d.accounts.filter(a => !isSeedItem(a))
+  d.identities = d.identities.filter(i => !isSeedItem(i))
+  d.bindings = d.bindings.filter(b => !oldIds.has(b.accountId) && !oldIds.has(b.identityId))
+  d.documents = d.documents.filter(x => !isSeedItem(x))
+  if (d.passwords) for (const k of Object.keys(d.passwords)) if (oldIds.has(k)) delete d.passwords[k]
+  const accIds = new Set(d.accounts.map(a => a.id)), idIds = new Set(d.identities.map(i => i.id)), docIds = new Set(d.documents.map(x => x.id))
+  d.bindings = d.bindings.filter(b => accIds.has(b.accountId) && idIds.has(b.identityId))
+  for (const a of d.accounts) {
+    if (a.dependsOnId && !accIds.has(a.dependsOnId)) a.dependsOnId = null
+    for (const k of ['signupPhoneId', 'wechatId', 'emailId']) if (a[k] && !idIds.has(a[k])) a[k] = null
+    if (Array.isArray(a.paymentIds)) a.paymentIds = a.paymentIds.filter(id => idIds.has(id))
+  }
+  for (const i of d.identities) {
+    for (const k of ['bankId', 'phoneId', 'sourceId', 'reservedPhoneId']) if (i[k] && !idIds.has(i[k])) i[k] = null
+    if (Array.isArray(i.bankIds)) i.bankIds = i.bankIds.filter(id => idIds.has(id))
+    if (i.docId && !docIds.has(i.docId)) i.docId = null
+  }
+  const stamp = new Date().toISOString()
+  const demoNote = '假数据，可在「设置 / 安全 → 清空示例数据」一键删除'
+  const base = { customFields: [], note: demoNote }
+  const phone = (n, label, extra) => ({ id: 'seed-phone-' + n, type: 'phone', label, ...PHONE_DEFAULTS, ...base, ...extra })
+  const wechat = (n, label, extra) => ({ id: 'seed-wx-' + n, type: 'wechat', label, ...WECHAT_DEFAULTS, ...base, ...extra })
+  const email = (n, label, extra) => ({ id: 'seed-email-' + n, type: 'email', label, ...EMAIL_DEFAULTS, ...base, ...extra })
+  const bank = (n, extra) => normalizeBank({ id: 'seed-bank-' + n, type: 'bank', label: '', ...base, ...extra })
+  const pay = (n, label, channel, bankIds, platform) => ({ id: 'seed-pay-' + n, type: 'payment', label, ...base,
+    payType: '支付平台', region: '中国大陆', currency: 'CNY', tail: '', channel, bankIds, bankId: bankIds[0] || null, platform })
+  const phones = [
+    phone(1, '13800138000（主号）', { carrier: '移动', province: '广东', city: '深圳', planName: '5G 畅享套餐', monthlyFee: 79, dataGB: 30, voiceMinutes: 500, renewDate: '2027-03-01', status: '在用' }),
+    phone(2, '13900139000（副号）', { carrier: '联通', province: '浙江', city: '杭州', planName: '冰激凌套餐', monthlyFee: 59, dataGB: 20, voiceMinutes: 300, renewDate: '2027-06-15', status: '在用' }),
+    phone(3, '13700137000（备用号）', { carrier: '电信', province: '北京', city: '北京', planName: '保号套餐', monthlyFee: 19, dataGB: 5, voiceMinutes: 100, renewDate: '2027-09-01', status: '在用' })
+  ]
+  const wechats = [
+    wechat(1, 'wx_guoyuan_main', { nickname: '元宝', status: '在用', phoneId: 'seed-phone-1' }),
+    wechat(2, 'wx_guoyuan_work', { nickname: '工作号', status: '在用', phoneId: 'seed-phone-2' })
+  ]
+  const emails = [
+    email(1, 'guoyuan@qq.com', { provider: 'QQ邮箱', sourceType: '手机号', sourceId: 'seed-phone-1' }),
+    email(2, 'guoyuan@163.com', { provider: '163邮箱', sourceType: '独立注册', sourceId: null })
+  ]
+  const banks = [
+    bank(1, { bank: '招商银行', branch: '深圳科技园支行', cardType: '储蓄卡', cardNumber: '6225880130001234', interbankNo: '308584000013', address: '深圳市南山区科技园', phone: '0755-88886666', expiryDate: '2030-12', currency: 'CNY', reservedPhoneId: 'seed-phone-1', docId: null }),
+    bank(2, { bank: '工商银行', branch: '北京海淀支行', cardType: '储蓄卡', cardNumber: '6222020200005678', interbankNo: '102100000024', address: '北京市海淀区中关村', phone: '010-66668888', expiryDate: '2029-08', currency: 'CNY', reservedPhoneId: 'seed-phone-1', docId: null }),
+    bank(3, { bank: '建设银行', branch: '杭州西湖支行', cardType: '信用卡', cardNumber: '4367420000009012', interbankNo: '105331000018', address: '杭州市西湖区文三路', phone: '0571-88889999', expiryDate: '2028-11', currency: 'CNY', reservedPhoneId: 'seed-phone-2', docId: null })
+  ]
+  const payments = [
+    pay('wx', '微信支付', '微信支付', ['seed-bank-1', 'seed-bank-2'], '微信'),
+    pay('ali', '支付宝', '支付宝', ['seed-bank-1', 'seed-bank-3'], '支付宝'),
+    pay('bank', '银行卡快捷支付', '银行卡', ['seed-bank-2'], '银联')
+  ]
+  const app = (n, name, family, o = {}) => ({
+    id: 'seed-app-' + n, name, category: o.category || '互联网', username: o.username || '', ...base,
+    dependsOnId: null, loginMethod: '账号密码', family, region: '中国大陆', createdAt: stamp,
+    signupPhoneId: o.phone || null, wechatId: o.wechat || null, emailId: o.email || null, paymentIds: o.payments || []
+  })
+  const P1 = 'seed-phone-1', P2 = 'seed-phone-2', P3 = 'seed-phone-3'
+  const WX1 = 'seed-wx-1', WX2 = 'seed-wx-2', E1 = 'seed-email-1', E2 = 'seed-email-2'
+  const WXPAY = 'seed-pay-wx', ALIPAY = 'seed-pay-ali', BANKPAY = 'seed-pay-bank'
+  const apps = [
+    app(1, '微信', '腾讯', { username: 'wx_guoyuan_main', phone: P1, wechat: WX1, payments: [WXPAY] }),
+    app(2, '支付宝', '阿里', { username: 'guoyuan@qq.com', phone: P1, email: E1, payments: [ALIPAY] }),
+    app(3, '淘宝', '阿里', { username: 'gy_taobao', phone: P1, wechat: WX1, payments: [ALIPAY, BANKPAY] }),
+    app(4, '京东', '京东', { username: 'jd_guoyuan', phone: P1, email: E2, payments: [WXPAY, BANKPAY] }),
+    app(5, '美团', '美团', { username: 'gy_meituan', phone: P1, wechat: WX1, payments: [WXPAY, ALIPAY] }),
+    app(6, '拼多多', '拼多多', { username: 'gy_pdd', phone: P1, wechat: WX1, payments: [WXPAY, ALIPAY] }),
+    app(7, '抖音', '字节', { username: 'dy_guoyuan', phone: P2, payments: [WXPAY, ALIPAY, BANKPAY] }),
+    app(8, '小红书', '小红书', { username: 'xhs_guoyuan', phone: P1, wechat: WX1, payments: [WXPAY, ALIPAY] }),
+    app(9, '携程旅行', '携程', { username: 'ctrip_gy', phone: P1, email: E2, payments: [WXPAY, ALIPAY, BANKPAY] }),
+    app(10, '哔哩哔哩', '哔哩哔哩', { username: 'bili_guoyuan', phone: P2, email: E2, payments: [WXPAY, ALIPAY] }),
+    app(11, '滴滴出行', '滴滴', { username: 'gy_didi', phone: P1, wechat: WX1, payments: [WXPAY, ALIPAY] }),
+    app(12, '网易云音乐', '网易', { username: 'music_gy', phone: P2, wechat: WX2, email: E2, payments: [WXPAY, ALIPAY] }),
+    app(13, '中国移动', '其他', { category: '其他', username: '13800138000', phone: P1, payments: [WXPAY, ALIPAY, BANKPAY] }),
+    app(14, '12306', '其他', { category: '其他', username: 'gy_12306', phone: P1, payments: [WXPAY, ALIPAY, BANKPAY] }),
+    app(15, '微博', '微博', { username: 'weibo_gy', phone: P3, wechat: WX2, payments: [WXPAY, ALIPAY] })
+  ]
+  d.identities.push(...phones, ...wechats, ...emails, ...banks, ...payments)
+  d.accounts.push(...apps)
+  return { data: d, added: { accounts: apps.length, identities: phones.length + wechats.length + emails.length + banks.length + payments.length } }
+}
+
 
 // ---- 标签/分类从数据来（2026-12-27）：界面不写死互联网/AI/公司/地区/类型标签。
 // 用户在设置里维护的 taxonomies 优先；未维护时从现有数据派生。新增值写回设置，可删。

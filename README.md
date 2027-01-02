@@ -235,3 +235,9 @@ Muse 生成的 pdf/md/图片全部保存到桌面 `~/Desktop/AppProject/Muse/账
 - `npx vite build && npx electron-builder --mac --arm64 --publish never` 生成 `release/MyInfo-1.0.0-arm64.dmg` 与 `.zip`，新打包的 `release/mac-arm64/MyInfo.app` 已 ditto 覆盖到 `~/Desktop/MyInfo.app` 并启动验证运行。
 - 热更新目录 `~/Library/Application Support/PersonalInfo/renderer-dist` 与 asar 内构建一致（`index-d0Nbtuf2.js` / `index-fFgYzc9X.css`）；未签名（本机自用，首次打开如被拦在 系统设置→隐私与安全性 允许即可）。
 
+## 一键载入假数据（2027-01-02 12:16）
+- 背景：19 组自检假数据只在隔离内存库跑过，没写进真实 `vault.enc`，所以打开 App 看不到。
+- 新增：设置页「示例数据 → 载入假数据」，确认后写入 15 个国内常用 App（微信/支付宝/淘宝/京东/美团/拼多多/抖音/小红书/携程/哔哩哔哩/滴滴/网易云音乐/中国移动/12306/微博）及 3 手机号、2 微信、2 邮箱、3 银行卡、3 支付方式（微信支付/支付宝/银行卡快捷支付），全部带 `seed-` 标记，不影响真实数据；重复载入会先替换旧假数据；载入后自动跳到 App 页查看，支付通道统计「微信支付 13 个 · 支付宝 13 个 · 银行卡 6 个」，分页 10+5。
+- 清掉：设置页「清空示例数据」一键删除全部带示例标记的假数据，自己录的数据保留。
+- 验证：单测 43/43；渲染自检 20 组（新增 Q 组）PASS。
+

@@ -798,3 +798,43 @@ test('模板不直接调用 window.api：统一走方法，避免运行时 TypeE
   assert.ok(/async function openDataDir\s*\(\)/.test(src), '缺少 openDataDir 方法')
   assert.ok(/window\.api\.openDataDir\(\)/.test(src), 'openDataDir 方法未调用主进程通道')
 })
+
+test('载入国内 App 假数据：15 个 App + 持有物、可校验、不覆盖真实数据、可一键清空', async () => {
+  const L = await import('../src/logic.js')
+  const base = vault.emptyData()
+  base.identities.push({ id: 'my-phone', type: 'phone', label: '13612345678', customFields: [] })
+  base.accounts.push({ id: 'my-app', name: '我自己记的App', category: '其他', family: '其他', region: '中国大陆', username: '',
+    note: '真实数据', loginMethod: '', dependsOnId: null, customFields: [], signupPhoneId: 'my-phone', wechatId: null, emailId: null, paymentIds: [] })
+  const r1 = L.loadDemoData(base)
+  assert.deepEqual(r1.added, { accounts: 15, identities: 13 })
+  const d = r1.data
+  assert.deepEqual(vault.validateData(vault.migrateData(JSON.parse(JSON.stringify(d)))), [])
+  // 真实数据保留且引用未被破坏
+  assert.ok(d.accounts.some(a => a.id === 'my-app' && a.signupPhoneId === 'my-phone'))
+  assert.ok(d.identities.some(i => i.id === 'my-phone'))
+  // 全部演示项带 seed- 标记；App 关联都能解析到真实存在的持有物
+  const demoAcc = d.accounts.filter(a => a.id.startsWith('seed-'))
+  const demoId = d.identities.filter(i => i.id.startsWith('seed-'))
+  assert.equal(demoAcc.length, 15); assert.equal(demoId.length, 13)
+  for (const a of demoAcc) {
+    const l = L.appLinksOf(d, a)
+    assert.ok(l.phone.item && l.phone.text, a.name + ' 缺注册手机号')
+    assert.ok(l.payments.length > 0 && l.payments.every(p => p.item), a.name + ' 缺支付方式')
+    assert.ok(!l.labels.wechatEmail.includes('已删除') && l.labels.phone !== '已删除')
+  }
+  assert.equal(L.appChannelSummary(d), '微信支付 13 个 · 支付宝 13 个 · 银行卡 6 个')
+  assert.equal(L.filterApps(d, '虚假不存在').length, 0)
+  assert.ok(L.filterApps(d, '13800138000').length >= 10) // 按手机号能查出一串 App
+  assert.ok(L.filterApps(d, 'wx_guoyuan_main').length >= 6) // 按微信号查
+  assert.ok(L.filterApps(d, '支付宝').length >= 12) // 按支付方式查
+  // 重复载入不叠加
+  const r2 = L.loadDemoData(d)
+  assert.equal(r2.data.accounts.length, d.accounts.length)
+  assert.equal(r2.data.identities.length, d.identities.length)
+  // 清空示例：只删假数据，真实数据保留
+  const c = L.clearSeedData(r2.data)
+  assert.equal(c.removed.accounts, 15); assert.equal(c.removed.identities, 13)
+  assert.deepEqual(c.data.accounts.map(a => a.id), ['my-app'])
+  assert.deepEqual(c.data.identities.map(i => i.id), ['my-phone'])
+  assert.deepEqual(vault.validateData(c.data), [])
+})

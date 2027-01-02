@@ -269,3 +269,8 @@ Muse 生成的 pdf/md/图片全部保存到桌面 `~/Desktop/AppProject/Muse/账
 - 视觉：全亮色体系，彻底去掉深色/灰底——纯白内容区 #FFFFFF、淡靛蓝侧栏 #F4F6FF、白色圆角卡片（细描边 + 双层柔影）、靛蓝渐变主按钮 #6C79FF→#4F5BE8、青绿状态点 #00B3A4、白色弹框/锁屏卡片；`App.vue` 内所有颜色改为引用 `src/tokens.css` 变量，换肤只改一处。
 - 预览：`myinfo-ui-preview.html` 底部切换条可选四套亮色：晨白·靛蓝（正式版默认）、暖阳·陶橙、薄荷·青绿、暮紫·紫罗兰。
 - 测试：单测 46/46；无头自检 22 组 PASS（主题断言适配亮色）。
+
+## 配色改为开源参考：Radix Colors + cal.com（2027-01-02 17:40）
+- 参考来源：Radix Colors 3.0（12 阶色板，1–2 页面底 / 3–5 组件底 / 6–8 描边 / 9–10 实心强调 / 11–12 文字）与 cal.com 的浅色 token（白底 + 近黑品牌色 + 三层灰阶描边 + 四级文字）。
+- 正式版采用 Radix Indigo + Slate：主色 #3E63DD、文字 #1C2024/#60646C/#80838D、描边 #E8E8EC/#D9D9E0、侧栏 #F9F9FB、点缀 #12A594。
+- 预览页 `myinfo-ui-preview.html` 底部可切四套：① Radix 靛蓝 ② Cal.com 黑白 ③ Radix 紫·沙 ④ Radix 青·清透。

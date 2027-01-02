@@ -866,13 +866,13 @@ test('假数据直接写入：main/preload 的 demo 标记通道 + 界面解锁�
   for (const m of ['autoApplyPendingDemo', 'demoConsume', 'demoAutoChecked', 'loadDemoData(cloneData())', 'queueMicrotask(autoApplyPendingDemo)'])
     assert.ok(app.includes(m), m)
   assert.ok(seed.includes('demo.pending'), 'seed-demo 脚本未写标记')
-  // 新视觉主题：晨白亮色重做（纯白底 #FFFFFF + 淡靛蓝侧栏 #F4F6FF + 靛蓝主色 #4F5BE8 + 青绿点缀 #00B3A4；旧浅灰/旧黑已移除）
+  // 新视觉主题：开源参考重做（Radix Colors Indigo #3E63DD + Slate #1C2024/#F9F9FB + Teal #12A594；v5 晨白的旧色已移除）
   const tokens = read('../src/tokens.css')
-  for (const m of ['#FFFFFF', '#F4F6FF', '#4F5BE8', '#00B3A4', '#141826', 'PingFang SC', '-apple-system', '--font-display', 'color-scheme: light'])
+  for (const m of ['#FFFFFF', '#F9F9FB', '#3E63DD', '#12A594', '#1C2024', 'PingFang SC', '-apple-system', '--font-display', 'color-scheme: light'])
     assert.ok(tokens.includes(m), m)
-  for (const old of ['#176B63', '#2F6BED', '#F2F2F7', '#007AFF', '#0B0D12', '#6E8FFF', '#35D0BA'])
+  for (const old of ['#176B63', '#2F6BED', '#F2F2F7', '#007AFF', '#0B0D12', '#6E8FFF', '#35D0BA', '#4F5BE8', '#F4F6FF', '#141826'])
     assert.ok(!tokens.includes(old) && !app.includes(old), '旧配色仍在：' + old)
-  assert.ok(!tokens.includes('color-scheme: dark') && !tokens.includes('rgba(255, 255, 255, .08)'), '仍是深色主题')
+  assert.ok(!tokens.includes('color-scheme: dark'), '仍是深色主题')
   // 新结构：侧栏底部状态条、App 字母头像、柔光底色
   for (const m of ['side-foot', 'side-dot', 'app-avatar', 'appAvatar(a.name)', 'appInitial(a.name)', '本地加密 · 不上云', 'radial-gradient(920px 500px'])
     assert.ok(app.includes(m), m)

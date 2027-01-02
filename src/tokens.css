@@ -1,76 +1,77 @@
-/* MyInfo 设计变量（2027-01-02 v5 晨白 · 亮色重做）：
-   纯白底 + 淡靛蓝侧栏 + 白色圆角卡片（细描边 + 柔影）+ 靛蓝渐变主色 + 青绿点缀。
-   全亮色、不用灰底也不用黑底；页面只引用变量，不写裸色值。 */
+/* MyInfo 设计变量（2027-01-02 v6 Radix 靛蓝 · 开源参考重做）：
+   配色全部取自开源 Radix Colors 3.0 的 12 阶色板（Indigo / Slate / Teal）+ cal.com 的明暗层级思路。
+   Radix 的 12 阶按用途分工：1–2 页面底、3–5 组件底、6–8 描边、9–10 实心强调、11–12 文字。
+   页面只引用变量，不写裸色值。 */
 :root {
   color-scheme: light;
 
-  /* 背景与表面 */
+  /* 背景与表面（Slate 1–5） */
   --bg: #FFFFFF;
   --surface: #FFFFFF;
-  --surface-2: #F7F8FD;
-  --surface-3: #EFF2FB;
-  --fill-1: #F3F5FB;
-  --fill-2: #ECF0F9;
-  --fill-3: #E1E6F5;
-  --sidebar: #F4F6FF;
+  --surface-2: #F9F9FB;
+  --surface-3: #F0F0F3;
+  --fill-1: #F0F0F3;
+  --fill-2: #E8E8EC;
+  --fill-3: #E0E1E6;
+  --sidebar: #F9F9FB;
 
-  /* 主色与点缀 */
-  --primary: #4F5BE8;
-  --primary-hover: #414CD4;
-  --primary-press: #3741BC;
-  --primary-soft: #ECEEFF;
-  --primary-border: #C9CFFF;
-  --btn-grad: linear-gradient(180deg, #6C79FF 0%, #4F5BE8 100%);
-  --btn-shadow: 0 6px 16px rgba(79, 91, 232, .30), inset 0 1px 0 rgba(255, 255, 255, .28);
-  --accent: #00B3A4;
-  --accent-soft: #DFF7F3;
+  /* 主色与点缀（Indigo 3–10 + Teal 9） */
+  --primary: #3E63DD;
+  --primary-hover: #3358D4;
+  --primary-press: #3A5BC7;
+  --primary-soft: #EDF2FE;
+  --primary-border: #C1D0FF;
+  --btn-grad: linear-gradient(180deg, #4C6FE6 0%, #3E63DD 100%);
+  --btn-shadow: 0 1px 2px rgba(28, 32, 36, .08), 0 4px 12px rgba(62, 99, 221, .24);
+  --accent: #12A594;
+  --accent-soft: #E0F8F3;
   --violet: #8B5CF6;
 
-  /* 文字 */
-  --text: #141826;
-  --text-2: #414A5E;
-  --muted: #7B849A;
-  --faint: #9AA2B5;
-  --placeholder: #A4ABBD;
+  /* 文字（Slate 8–12） */
+  --text: #1C2024;
+  --text-2: #60646C;
+  --muted: #80838D;
+  --faint: #8B8D98;
+  --placeholder: #B9BBC6;
 
-  /* 线条与状态 */
-  --border: #E7EAF4;
-  --border-strong: #D5DAE9;
-  --success: #12A150;
-  --warning: #C07600;
-  --error: #D93B41;
-  --error-soft: #FDECEC;
-  --error-soft-hover: #FBDCDD;
-  --error-border: #F4C6C8;
+  /* 线条与状态（Slate 4–6 + Red / Amber / Teal） */
+  --border: #E8E8EC;
+  --border-strong: #D9D9E0;
+  --success: #12A594;
+  --warning: #AB6500;
+  --error: #E5484D;
+  --error-soft: #FEEBEC;
+  --error-soft-hover: #FBD8DA;
+  --error-border: #FFC9CC;
 
   /* 交互态底色 */
-  --nav-hover: rgba(79, 91, 232, .08);
+  --nav-hover: rgba(62, 99, 221, .08);
   --nav-on-bg: #FFFFFF;
-  --nav-on-border: #DDE2FA;
+  --nav-on-border: #E1E9FF;
   --nav-on-text: var(--primary);
-  --nav-on-shadow: 0 1px 2px rgba(20, 24, 38, .06), 0 4px 12px rgba(79, 91, 232, .12);
-  --row-hover: #F8F9FE;
+  --nav-on-shadow: 0 1px 2px rgba(28, 32, 36, .06), 0 4px 10px rgba(62, 99, 221, .12);
+  --row-hover: #F7F9FF;
   --tab-on-bg: #FFFFFF;
-  --tab-on-shadow: 0 1px 3px rgba(20, 24, 38, .12), 0 1px 1px rgba(20, 24, 38, .04);
-  --soft-hover: rgba(79, 91, 232, .10);
+  --tab-on-shadow: 0 1px 3px rgba(28, 32, 36, .12), 0 1px 1px rgba(28, 32, 36, .04);
+  --soft-hover: rgba(62, 99, 221, .10);
   --check-on-bg: var(--primary-soft);
-  --check-on-border: #B9C1FF;
+  --check-on-border: #ABBDF9;
 
   /* 阴影、光晕、遮罩 */
-  --scroll-thumb: #CDD3E4;
-  --scroll-thumb-hover: #B4BCD2;
-  --shadow: 0 1px 2px rgba(20, 24, 38, .05);
-  --shadow-card: 0 1px 2px rgba(20, 24, 38, .04), 0 10px 28px rgba(20, 24, 38, .05);
-  --shadow-pop: 0 30px 80px rgba(20, 24, 38, .22), 0 3px 12px rgba(20, 24, 38, .08);
-  --overlay: rgba(20, 25, 40, .30);
-  --lock-overlay: rgba(244, 246, 255, .78);
-  --ring: 0 0 0 3px rgba(79, 91, 232, .22);
-  --ring-color: rgba(79, 91, 232, .22);
-  --glow-1: rgba(99, 102, 241, .09);
-  --glow-2: rgba(139, 92, 246, .06);
-  --glow-3: rgba(0, 179, 164, .05);
-  --brand-shadow: 0 6px 16px rgba(79, 91, 232, .30);
-  --avatar-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 4px 10px rgba(20, 24, 38, .16);
+  --scroll-thumb: #D9D9E0;
+  --scroll-thumb-hover: #CDCED6;
+  --shadow: 0 1px 2px rgba(28, 32, 36, .04);
+  --shadow-card: 0 1px 2px rgba(28, 32, 36, .04), 0 8px 24px rgba(28, 32, 36, .05);
+  --shadow-pop: 0 24px 64px rgba(28, 32, 36, .18), 0 2px 8px rgba(28, 32, 36, .06);
+  --overlay: rgba(28, 32, 36, .32);
+  --lock-overlay: rgba(249, 249, 251, .82);
+  --ring: 0 0 0 3px rgba(62, 99, 221, .24);
+  --ring-color: rgba(62, 99, 221, .24);
+  --glow-1: rgba(62, 99, 221, .07);
+  --glow-2: rgba(139, 92, 246, .05);
+  --glow-3: rgba(18, 165, 148, .05);
+  --brand-shadow: 0 6px 14px rgba(62, 99, 221, .28);
+  --avatar-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), 0 2px 6px rgba(28, 32, 36, .18);
   --dialog-bg: #FFFFFF;
   --lock-bg: #FFFFFF;
 

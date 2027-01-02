@@ -155,6 +155,8 @@
 - 结果：单元测试 42/42 通过；`npm run test:render` PASS 全部 19 组、console error 0（约 2.5 分钟）。
 - 真机数据：假数据全部只在自检的隔离内存库里，没有写入 `~/Library/Application Support/PersonalInfo/vault.enc`；用户之后在真实 App 里用「设置 → 清空示例数据」清掉示例（自检 P 组已验证只删示例、保留自建）。
 - 同步：renderer-dist 已同步到热更新目录；App.vue 仅加 openDataDir 方法与证件表单 class（无样式改动），纯热更新不用重新打包。
+- 2027-01-02 12:00 #打包 #热更新 ：此前只同步热更新目录未重新打包，用户桌面看不到新版。执行 `npx vite build && npx electron-builder --mac --arm64 --publish never` 打包成功，生成 `release/MyInfo-1.0.0-arm64.dmg`（94M）与 `release/MyInfo-1.0.0-arm64.zip`（91M），asar 内为最新 `index-d0Nbtuf2.js`；用 ditto 覆盖 `~/Desktop/MyInfo.app` 并 open 启动验证运行正常，热更新目录与 asar 构建一致。
 
 ## 更新日志
+- 2027-01-02 12:00 重新打包 macOS（dmg 94M / zip 91M，含最新国内 App 资料整理界面），覆盖桌面 MyInfo.app 并启动验证运行；同步热更新目录。
 - 2027-01-02 03:20 修复设置页「打开数据目录」点击抛 TypeError（模板里 window.api 改为 openDataDir 方法），补单测回归；渲染自检扩到 19 组全功能假数据流程并 PASS（单测 42/42），自检不再残留 /tmp 临时目录，热更新已同步。

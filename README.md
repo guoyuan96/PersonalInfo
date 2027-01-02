@@ -230,3 +230,8 @@ Muse 生成的 pdf/md/图片全部保存到桌面 `~/Desktop/AppProject/Muse/账
 - 桩 preload 的保存走真实 `vault.cjs` 的 migrateData + mergeDocumentPhotos + validateData，与主进程同口径；所有临时 preload 目录结束即删，不写截图。
 - 单测 42/42 通过（含「模板不直接调用 window.api」回归：设置页「打开数据目录」曾因模板写 `window.api.openDataDir()` 点击抛 TypeError，已修）。
 - 假数据只在自检进程内存里，不改本机 `vault.enc`；清理真实 App 里的示例数据用「设置 / 安全 → 清空示例数据」（只删带示例标记的，自己录入的保留）。
+
+## 打包与部署（2027-01-02）
+- `npx vite build && npx electron-builder --mac --arm64 --publish never` 生成 `release/MyInfo-1.0.0-arm64.dmg` 与 `.zip`，新打包的 `release/mac-arm64/MyInfo.app` 已 ditto 覆盖到 `~/Desktop/MyInfo.app` 并启动验证运行。
+- 热更新目录 `~/Library/Application Support/PersonalInfo/renderer-dist` 与 asar 内构建一致（`index-d0Nbtuf2.js` / `index-fFgYzc9X.css`）；未签名（本机自用，首次打开如被拦在 系统设置→隐私与安全性 允许即可）。
+

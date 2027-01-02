@@ -488,12 +488,14 @@ test('模块隔离：status 通道失败不拖垮 data，坏模块单独隔离',
 test('证件类型张数：默认张数/自定义张数/只有身份证正反面/顺序编号查询', async () => {
   const { DOCUMENT_TYPES, defaultPhotoCountForType, photoLabel, normalizeDocument, filterDocuments } =
     await import('../src/logic.js')
-  for (const t of ['身份证', '护照', '驾照', '学历', '毕业证', '学位证', '户口本', '银行卡照片', '其他'])
+  for (const t of ['身份证', '护照', '驾照', '学生证', '学历证', '毕业证', '学位证', '户口本', '银行卡照片', '其他'])
     assert.ok(DOCUMENT_TYPES.includes(t), t)
   assert.equal(defaultPhotoCountForType('身份证'), 2)
   assert.equal(defaultPhotoCountForType('护照'), 1)
   assert.equal(defaultPhotoCountForType('驾照'), 2)
-  assert.equal(defaultPhotoCountForType('学历'), 2)
+  assert.equal(defaultPhotoCountForType('学生证'), 2)
+  assert.equal(defaultPhotoCountForType('学历证'), 2)
+  assert.equal(defaultPhotoCountForType('学历'), 2) // 旧分类名兼容
   assert.equal(photoLabel('身份证', 0), '正面'); assert.equal(photoLabel('身份证', 1), '反面')
   assert.equal(photoLabel('护照', 0), '第1张'); assert.equal(photoLabel('驾照', 1), '第2张')
   assert.equal(photoLabel('学历', 1), '第2张'); assert.equal(photoLabel('自定义证件', 3), '第4张')
@@ -579,8 +581,13 @@ test('统一列表与标签数据化：搜索条件、分类增删、证件类�
   assert.ok(taxonomyOptions(next, 'categories').includes('证券'))
   next = setTaxonomy(next, 'categories', taxonomyOptions(next, 'categories').filter(x => x !== '证券'))
   assert.ok(!taxonomyOptions(next, 'categories').includes('证券'))
-  next = setTaxonomy(next, 'documentTypes', [{ name: '护照', photoCount: 1 }, { name: '学历', photoCount: 2 }])
-  assert.deepEqual(documentTypeOptions(next), [{ name: '护照', photoCount: 1 }, { name: '学历', photoCount: 2 }])
+  // 证件分类：默认分类始终兜底（空库/清空示例后也能选），再并上保存的自定义分类与已有证件里的分类
+  assert.deepEqual(documentTypeOptions(vault.emptyData()).slice(0, 5).map(t => t.name), ['身份证', '护照', '驾照', '学生证', '学历证'])
+  next = setTaxonomy(next, 'documentTypes', [{ name: '护照', photoCount: 3 }, { name: '居住证', photoCount: 1 }])
+  const dts = documentTypeOptions(next)
+  assert.ok(dts.some(t => t.name === '学生证' && t.photoCount === 2) && dts.some(t => t.name === '学历证' && t.photoCount === 2))
+  assert.ok(dts.some(t => t.name === '护照' && t.photoCount === 3) && dts.some(t => t.name === '居住证' && t.photoCount === 1))
+  assert.ok(dts.some(t => t.name === '身份证')) // 已有种子证件分类也在
   assert.equal(fb(d, { query: '汇丰', cardType: '信用卡', currency: 'HKD' }).length, 1)
   assert.equal(fp(d, { query: '八达通', region: '中国香港' }).length, 1)
   assert.equal(fd(d, { query: '惠平平', docType: '身份证' }).length, 1)
@@ -806,9 +813,16 @@ test('载入国内 App 假数据：15 个 App + 持有物、可校验、不覆�
   base.accounts.push({ id: 'my-app', name: '我自己记的App', category: '其他', family: '其他', region: '中国大陆', username: '',
     note: '真实数据', loginMethod: '', dependsOnId: null, customFields: [], signupPhoneId: 'my-phone', wechatId: null, emailId: null, paymentIds: [] })
   const r1 = L.loadDemoData(base)
-  assert.deepEqual(r1.added, { accounts: 15, identities: 13 })
+  assert.deepEqual(r1.added, { accounts: 15, identities: 13, documents: 5 })
   const d = r1.data
   assert.deepEqual(vault.validateData(vault.migrateData(JSON.parse(JSON.stringify(d)))), [])
+  // 5 份演示证件：身份证 / 护照 / 驾照 / 学生证 / 学历证，张数对、有假照片、手机号与银行卡指向身份证
+  const demoDocs = d.documents.filter(x => x.id.startsWith('seed-'))
+  assert.deepEqual(demoDocs.map(x => x.docType), ['身份证', '护照', '驾照', '学生证', '学历证'])
+  assert.deepEqual(demoDocs.map(x => x.photoCount), [2, 1, 2, 2, 2])
+  assert.ok(demoDocs.every(x => x.photos.length === x.photoCount && x.photos.every(p => p && p.mime === 'image/png' && p.data)))
+  assert.ok(d.identities.find(i => i.id === 'seed-phone-1').docId === 'seed-doc-1')
+  assert.ok(d.identities.filter(i => i.type === 'bank' && i.id.startsWith('seed-')).every(i => i.docId === 'seed-doc-1'))
   // 真实数据保留且引用未被破坏
   assert.ok(d.accounts.some(a => a.id === 'my-app' && a.signupPhoneId === 'my-phone'))
   assert.ok(d.identities.some(i => i.id === 'my-phone'))
@@ -833,8 +847,11 @@ test('载入国内 App 假数据：15 个 App + 持有物、可校验、不覆�
   assert.equal(r2.data.identities.length, d.identities.length)
   // 清空示例：只删假数据，真实数据保留
   const c = L.clearSeedData(r2.data)
-  assert.equal(c.removed.accounts, 15); assert.equal(c.removed.identities, 13)
+  assert.equal(c.removed.accounts, 15); assert.equal(c.removed.identities, 13); assert.equal(c.removed.documents, 5)
   assert.deepEqual(c.data.accounts.map(a => a.id), ['my-app'])
   assert.deepEqual(c.data.identities.map(i => i.id), ['my-phone'])
+  assert.deepEqual(c.data.documents, [])
   assert.deepEqual(vault.validateData(c.data), [])
+  // 清空后证件分类仍保留默认列表（身份证/护照/驾照/学生证/学历证）
+  assert.deepEqual(L.documentTypeOptions(c.data).slice(0, 5).map(t => t.name), ['身份证', '护照', '驾照', '学生证', '学历证'])
 })

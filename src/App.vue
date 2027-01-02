@@ -515,7 +515,7 @@ async function loadDemo() {
   dialog.value = null
   if (await save(next)) {
     appDraft.value = ''; appApplied.value = ''; appPage.value = 1; dataDraft.value = ''; dataApplied.value = ''
-    settingsMsg.value = `已载入假数据：${added.accounts} 个国内 App、${added.identities} 条持有物（手机号/微信/邮箱/银行卡/支付方式），可在「清空示例数据」一键删除`
+    settingsMsg.value = `已载入假数据：${added.accounts} 个国内 App、${added.identities} 条持有物（手机号/微信/邮箱/银行卡/支付方式）、${added.documents} 份证件（身份证/护照/驾照/学生证/学历证），可在「清空示例数据」一键删除`
     go('apps')
   }
 }
@@ -1075,7 +1075,7 @@ async function checkUpdate() {
         <div class="card" style="margin-top:10px"><b class="t">示例数据</b><br>
           <button class="btn" :disabled="!data" @click="dialog = { kind: 'load-seed' }">载入假数据</button>
           <button class="btn danger" :disabled="!data" @click="dialog = { kind: 'clear-seed' }">清空示例数据</button>
-          <p class="hint">「载入假数据」写入 15 个国内常用 App（微信/淘宝/京东/美团/抖音等）及对应的手机号、微信、邮箱、银行卡、支付方式，全部带示例标记，只用于看界面效果，不影响你自己录入的数据；看完用「清空示例数据」一键删掉假数据，真实数据保留。</p>
+          <p class="hint">「载入假数据」写入 15 个国内常用 App（微信/淘宝/京东/美团/抖音等）及对应的手机号、微信、邮箱、银行卡、支付方式，另有 5 份证件（身份证/护照/驾照/学生证/学历证），全部带示例标记，只用于看界面效果，不影响你自己录入的数据；看完用「清空示例数据」一键删掉假数据，真实数据保留。</p>
           <p class="hint hint-danger">危险操作：清空示例只删除带示例标记的假账号、身份、银行卡、证件和支付工具，删除后不可恢复。</p></div>
         <div class="card" style="margin-top:10px"><b class="t">备份与导出</b><br>
           <button class="btn" :disabled="!data" @click="exportBackup">导出加密备份</button>
@@ -1095,7 +1095,7 @@ async function checkUpdate() {
     <div v-if="dialog && data" class="overlay" @click.self="dialog = null">
       <div class="dialog card" :class="{ 'phone-form-dialog': String(dialog.kind || '').endsWith('-form') }">
         <template v-if="dialog.kind === 'load-seed'">
-          <p>载入假数据？写入 15 个国内常用 App（微信/淘宝/京东/美团/抖音等）和对应的 3 个手机号、2 个微信、2 个邮箱、3 张银行卡、3 种支付方式。全部带示例标记，不影响你自己录入的真实数据，之后可用「清空示例数据」一键删除。</p>
+          <p>载入假数据？写入 15 个国内常用 App（微信/淘宝/京东/美团/抖音等）、对应的 3 个手机号、2 个微信、2 个邮箱、3 张银行卡、3 种支付方式，以及 5 份证件（身份证/护照/驾照/学生证/学历证）。全部带示例标记，不影响你自己录入的真实数据，之后可用「清空示例数据」一键删除。</p>
           <button class="btn" @click="dialog = null">取消</button>
           <button class="btn" @click="loadDemo">确认载入假数据</button>
         </template>

@@ -411,15 +411,17 @@ export function normalizeAppData(raw) {
 // 照片 data(base64) 只在主进程内存与加密库里；列表/总览只传元数据，点开才取图。
 export const DOCUMENT_TYPE_DEFAULTS = [
   { name: '身份证', photoCount: 2 }, { name: '护照', photoCount: 1 },
-  { name: '驾照', photoCount: 2 }, { name: '学历', photoCount: 2 },
-  { name: '毕业证', photoCount: 2 }, { name: '学位证', photoCount: 2 },
-  { name: '户口本', photoCount: 2 }, { name: '银行卡照片', photoCount: 2 },
-  { name: '其他', photoCount: 1 },
+  { name: '驾照', photoCount: 2 }, { name: '学生证', photoCount: 2 },
+  { name: '学历证', photoCount: 2 }, { name: '毕业证', photoCount: 2 },
+  { name: '学位证', photoCount: 2 }, { name: '户口本', photoCount: 2 },
+  { name: '银行卡照片', photoCount: 2 }, { name: '其他', photoCount: 1 },
 ]
 export const DOCUMENT_TYPES = DOCUMENT_TYPE_DEFAULTS.map(t => t.name)
 export const clampPhotoCount = n => Math.min(10, Math.max(1, Math.round(Number(n) || 1)))
 export function defaultPhotoCountForType(docType) {
-  return DOCUMENT_TYPE_DEFAULTS.find(t => t.name === String(docType || '').trim())?.photoCount || 1
+  const t = String(docType || '').trim()
+  if (t === '学历') return 2 // 旧分类名兼容
+  return DOCUMENT_TYPE_DEFAULTS.find(x => x.name === t)?.photoCount || 1
 }
 export function photoLabel(docType, index) {
   if (String(docType || '').trim() === '身份证') return index === 0 ? '正面' : index === 1 ? '反面' : '第' + (index + 1) + '张'
@@ -614,7 +616,7 @@ export function loadDemoData(data) {
   const pay = (n, label, channel, bankIds, platform) => ({ id: 'seed-pay-' + n, type: 'payment', label, ...base,
     payType: '支付平台', region: '中国大陆', currency: 'CNY', tail: '', channel, bankIds, bankId: bankIds[0] || null, platform })
   const phones = [
-    phone(1, '13800138000（主号）', { carrier: '移动', province: '广东', city: '深圳', planName: '5G 畅享套餐', monthlyFee: 79, dataGB: 30, voiceMinutes: 500, renewDate: '2027-03-01', status: '在用' }),
+    phone(1, '13800138000（主号）', { carrier: '移动', province: '广东', city: '深圳', planName: '5G 畅享套餐', monthlyFee: 79, dataGB: 30, voiceMinutes: 500, renewDate: '2027-03-01', status: '在用', docId: 'seed-doc-1' }),
     phone(2, '13900139000（副号）', { carrier: '联通', province: '浙江', city: '杭州', planName: '冰激凌套餐', monthlyFee: 59, dataGB: 20, voiceMinutes: 300, renewDate: '2027-06-15', status: '在用' }),
     phone(3, '13700137000（备用号）', { carrier: '电信', province: '北京', city: '北京', planName: '保号套餐', monthlyFee: 19, dataGB: 5, voiceMinutes: 100, renewDate: '2027-09-01', status: '在用' })
   ]
@@ -627,9 +629,18 @@ export function loadDemoData(data) {
     email(2, 'guoyuan@163.com', { provider: '163邮箱', sourceType: '独立注册', sourceId: null })
   ]
   const banks = [
-    bank(1, { bank: '招商银行', branch: '深圳科技园支行', cardType: '储蓄卡', cardNumber: '6225880130001234', interbankNo: '308584000013', address: '深圳市南山区科技园', phone: '0755-88886666', expiryDate: '2030-12', currency: 'CNY', reservedPhoneId: 'seed-phone-1', docId: null }),
-    bank(2, { bank: '工商银行', branch: '北京海淀支行', cardType: '储蓄卡', cardNumber: '6222020200005678', interbankNo: '102100000024', address: '北京市海淀区中关村', phone: '010-66668888', expiryDate: '2029-08', currency: 'CNY', reservedPhoneId: 'seed-phone-1', docId: null }),
-    bank(3, { bank: '建设银行', branch: '杭州西湖支行', cardType: '信用卡', cardNumber: '4367420000009012', interbankNo: '105331000018', address: '杭州市西湖区文三路', phone: '0571-88889999', expiryDate: '2028-11', currency: 'CNY', reservedPhoneId: 'seed-phone-2', docId: null })
+    bank(1, { bank: '招商银行', branch: '深圳科技园支行', cardType: '储蓄卡', cardNumber: '6225880130001234', interbankNo: '308584000013', address: '深圳市南山区科技园', phone: '0755-88886666', expiryDate: '2030-12', currency: 'CNY', reservedPhoneId: 'seed-phone-1', docId: 'seed-doc-1' }),
+    bank(2, { bank: '工商银行', branch: '北京海淀支行', cardType: '储蓄卡', cardNumber: '6222020200005678', interbankNo: '102100000024', address: '北京市海淀区中关村', phone: '010-66668888', expiryDate: '2029-08', currency: 'CNY', reservedPhoneId: 'seed-phone-1', docId: 'seed-doc-1' }),
+    bank(3, { bank: '建设银行', branch: '杭州西湖支行', cardType: '信用卡', cardNumber: '4367420000009012', interbankNo: '105331000018', address: '杭州市西湖区文三路', phone: '0571-88889999', expiryDate: '2028-11', currency: 'CNY', reservedPhoneId: 'seed-phone-2', docId: 'seed-doc-1' })
+  ]
+  const docPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const docPhoto = name => ({ name, mime: 'image/png', size: 70, data: docPng })
+  const documents = [
+    { id: 'seed-doc-1', docType: '身份证', holderName: '惠平平', holderPinyin: 'HuiPingping', docNumber: '000000199001010000', expiryDate: '2035-01-01', issuer: '示例市公安局', note: demoNote, customFields: [{ name: '存放位置', value: '家中抽屉' }], photoCount: 2, photos: [docPhoto('身份证正面.png'), docPhoto('身份证反面.png')] },
+    { id: 'seed-doc-2', docType: '护照', holderName: '惠平平', holderPinyin: 'HuiPingping', docNumber: 'E12345678', expiryDate: '2032-06-30', issuer: '国家移民管理局', note: demoNote, customFields: [], photoCount: 1, photos: [docPhoto('护照资料页.png')] },
+    { id: 'seed-doc-3', docType: '驾照', holderName: '惠平平', holderPinyin: 'HuiPingping', docNumber: '110101199001010000', expiryDate: '2030-12-31', issuer: '北京市公安局公安交通管理局', note: demoNote, customFields: [{ name: '准驾车型', value: 'C1' }], photoCount: 2, photos: [docPhoto('驾照正页.png'), docPhoto('驾照副页.png')] },
+    { id: 'seed-doc-4', docType: '学生证', holderName: '惠平平', holderPinyin: 'HuiPingping', docNumber: '20200101001', expiryDate: '2028-06-30', issuer: '示例大学', note: demoNote, customFields: [{ name: '院系', value: '计算机学院' }], photoCount: 2, photos: [docPhoto('学生证第1张.png'), docPhoto('学生证第2张.png')] },
+    { id: 'seed-doc-5', docType: '学历证', holderName: '惠平平', holderPinyin: 'HuiPingping', docNumber: '100012020001234', expiryDate: '', issuer: '示例大学', note: demoNote, customFields: [{ name: '专业', value: '软件工程' }, { name: '学历', value: '本科' }], photoCount: 2, photos: [docPhoto('学历证第1张.png'), docPhoto('学历证第2张.png')] }
   ]
   const payments = [
     pay('wx', '微信支付', '微信支付', ['seed-bank-1', 'seed-bank-2'], '微信'),
@@ -663,7 +674,8 @@ export function loadDemoData(data) {
   ]
   d.identities.push(...phones, ...wechats, ...emails, ...banks, ...payments)
   d.accounts.push(...apps)
-  return { data: d, added: { accounts: apps.length, identities: phones.length + wechats.length + emails.length + banks.length + payments.length } }
+  d.documents.push(...documents)
+  return { data: d, added: { accounts: apps.length, identities: phones.length + wechats.length + emails.length + banks.length + payments.length, documents: documents.length } }
 }
 
 
@@ -694,15 +706,28 @@ export function taxonomyOptions(data, kind) {
   }[kind] || []
   return uniqVals(derived)
 }
+// 证件分类：默认分类始终兜底（身份证/护照/驾照/学生证/学历证/毕业证/学位证/户口本/银行卡照片/其他），
+// 空库或清空示例后也有分类可选；再用用户保存的自定义分类和已有证件里出现的分类补充，照片张数优先用保存值。
 export function documentTypeOptions(data) {
   const saved = normalizeTaxonomies(data?.settings?.taxonomies).documentTypes
-  if (Array.isArray(saved)) return saved
-  const byName = new Map()
+  const savedList = Array.isArray(saved) ? saved : []
+  const out = []
+  const push = (name, photoCount) => {
+    const n = String(name || '').trim()
+    if (!n || out.some(t => t.name === n)) return
+    out.push({ name: n, photoCount: clampPhotoCount(photoCount) })
+  }
+  for (const t of DOCUMENT_TYPE_DEFAULTS) {
+    const s = savedList.find(x => x.name === t.name)
+    push(t.name, s ? s.photoCount : t.photoCount)
+  }
+  for (const t of savedList) push(t.name, t.photoCount)
   for (const d of data?.documents || []) {
     const doc = normalizeDocument(d)
-    if (!byName.has(doc.docType)) byName.set(doc.docType, { name: doc.docType, photoCount: doc.photoCount })
+    const s = savedList.find(x => x.name === doc.docType)
+    push(doc.docType, s ? s.photoCount : doc.photoCount)
   }
-  return [...byName.values()]
+  return out
 }
 export function setTaxonomy(data, kind, values) {
   const d = JSON.parse(JSON.stringify(data || {}))

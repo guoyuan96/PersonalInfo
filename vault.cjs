@@ -119,15 +119,17 @@ function looksLikeSecret(v) {
 }
 const DOCUMENT_TYPE_DEFAULTS = [
   { name: '身份证', photoCount: 2 }, { name: '护照', photoCount: 1 },
-  { name: '驾照', photoCount: 2 }, { name: '学历', photoCount: 2 },
-  { name: '毕业证', photoCount: 2 }, { name: '学位证', photoCount: 2 },
-  { name: '户口本', photoCount: 2 }, { name: '银行卡照片', photoCount: 2 },
-  { name: '其他', photoCount: 1 },
+  { name: '驾照', photoCount: 2 }, { name: '学生证', photoCount: 2 },
+  { name: '学历证', photoCount: 2 }, { name: '毕业证', photoCount: 2 },
+  { name: '学位证', photoCount: 2 }, { name: '户口本', photoCount: 2 },
+  { name: '银行卡照片', photoCount: 2 }, { name: '其他', photoCount: 1 },
 ]
 const DOCUMENT_TYPES = DOCUMENT_TYPE_DEFAULTS.map(t => t.name)
 const clampPhotoCount = n => Math.min(10, Math.max(1, Math.round(Number(n) || 1)))
 function defaultPhotoCountForType(docType) {
-  return DOCUMENT_TYPE_DEFAULTS.find(t => t.name === String(docType || '').trim())?.photoCount || 1
+  const t = String(docType || '').trim()
+  if (t === '学历') return 2 // 旧分类名兼容
+  return DOCUMENT_TYPE_DEFAULTS.find(x => x.name === t)?.photoCount || 1
 }
 function photoLabel(docType, index) {
   if (String(docType || '').trim() === '身份证') return index === 0 ? '正面' : index === 1 ? '反面' : '第' + (index + 1) + '张'

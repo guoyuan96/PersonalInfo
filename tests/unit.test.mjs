@@ -866,12 +866,17 @@ test('假数据直接写入：main/preload 的 demo 标记通道 + 界面解锁�
   for (const m of ['autoApplyPendingDemo', 'demoConsume', 'demoAutoChecked', 'loadDemoData(cloneData())', 'queueMicrotask(autoApplyPendingDemo)'])
     assert.ok(app.includes(m), m)
   assert.ok(seed.includes('demo.pending'), 'seed-demo 脚本未写标记')
-  // 新视觉主题：iOS 设置风（浅灰分组底 #F2F2F7 + 纯白分组 + 系统蓝 #007AFF，旧配色已移除）
+  // 新视觉主题：午夜墨蓝整体重设计（深色底 #0B0D12 + 蓝紫主色 #6E8FFF + 青绿点缀 #35D0BA；旧浅灰/旧配色已移除）
   const tokens = read('../src/tokens.css')
-  for (const m of ['#F2F2F7', '#007AFF', 'PingFang SC', '-apple-system', '--font-display'])
+  for (const m of ['#0B0D12', '#141821', '#6E8FFF', '#35D0BA', '#F3F5FA', 'PingFang SC', '-apple-system', '--font-display', 'color-scheme: dark'])
     assert.ok(tokens.includes(m), m)
   assert.ok(!tokens.includes('#176B63') && !app.includes('#176B63'), '旧清灰松石主色仍在')
   assert.ok(!tokens.includes('#2F6BED') && !app.includes('#2F6BED'), '旧蓝 #2F6BED 仍在')
+  assert.ok(!tokens.includes('#F2F2F7') && !app.includes('#F2F2F7'), '旧 iOS 浅灰底仍在')
+  assert.ok(!tokens.includes('#007AFF') && !app.includes('#007AFF'), '旧 iOS 系统蓝仍在')
+  // 新结构：侧栏底部状态条、App 字母头像、青绿状态点
+  for (const m of ['side-foot', 'side-dot', 'app-avatar', 'appAvatar(a.name)', 'appInitial(a.name)', '本地加密 · 不上云', 'radial-gradient(920px 500px'])
+    assert.ok(app.includes(m), m)
 })
 
 test('批量导入 App（CSV）：解析/模板/自动补建手机号微信邮箱支付方式/跳过重复/不破坏原数据', async () => {
